@@ -40,6 +40,7 @@ private struct ProjectRow: Decodable, Equatable {
 
 private struct ProjectSnapshot: Decodable, Equatable {
     let anchor: ChromeRect?
+    let source: String?
     let segment: Int
     let rows: [ProjectRow]
     let tools: [ChromeItem]
@@ -50,11 +51,39 @@ private struct MoreRow: Decodable, Equatable {
     let item: ChromeItem
     let heading: Bool
     let detail: String?
+    let trailingIcon: String?
+    let height: CGFloat
+    let separator: Bool
+}
+
+private struct MoreLayout: Decodable, Equatable {
+    let rowGap: CGFloat
+    let inset: CGFloat
+    let padding: CGFloat
+    let smallPadding: CGFloat
+    let titleSize: CGFloat
+    let detailSize: CGFloat
+    let iconSize: CGFloat
+    let minimumRowHeight: CGFloat
+    let headerHeight: CGFloat
+    let closeSize: CGFloat
+    let primary: [UInt8]?
+    let secondary: [UInt8]?
+    let separator: [UInt8]?
+    let disabledOpacity: CGFloat
+
+    func color(_ rgba: [UInt8]?, fallback: UIColor) -> UIColor {
+        guard let rgba, rgba.count == 4 else { return fallback }
+        return UIColor(red: CGFloat(rgba[0]) / 255, green: CGFloat(rgba[1]) / 255,
+                       blue: CGFloat(rgba[2]) / 255, alpha: CGFloat(rgba[3]) / 255)
+    }
 }
 
 private struct MoreSnapshot: Decodable, Equatable {
     let anchor: ChromeRect
+    let source: String?
     let box: ChromeRect
+    let layout: MoreLayout
     let rows: [MoreRow]
 }
 
@@ -89,25 +118,26 @@ private struct ChromeEvent: Encodable {
 
 private class ChromeOverlay: UIView {
     weak var bar: UITabBar?
-    weak var project: UIView?
-    weak var more: UIView?
-    let moreBackdrop = UIControl()
     let actions = UIView()
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled, bounds.contains(point) else { return nil }
-        if let project = project, !project.isHidden, project.isUserInteractionEnabled {
-            return project.hitTest(convert(point, to: project), with: event)
-        }
-        if let more, !more.isHidden, more.isUserInteractionEnabled {
-            return more.hitTest(convert(point, to: more), with: event)
-                ?? moreBackdrop.hitTest(convert(point, to: moreBackdrop), with: event)
-        }
         if let bar = bar, !bar.isHidden,
            let hit = bar.hitTest(convert(point, to: bar), with: event) { return hit }
         let hit = actions.hitTest(convert(point, to: actions), with: event)
         return hit === actions ? nil : hit
     }
+}
+
+private enum ChromePanel: String {
+    case project, more
+}
+
+private struct PanelRequest {
+    let kind: ChromePanel
+    let source: String?
+    let anchor: CGRect
+    let size: CGSize
 }
 
 @available(iOS 26.0, *)
@@ -193,7 +223,7 @@ private final class GlassActionGroup: UIView {
 }
 
 @available(iOS 26.0, *)
-private final class ChromeController: NSObject, UITabBarControllerDelegate {
+private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPopoverPresentationControllerDelegate {
     private let overlay = ChromeOverlay()
     private let tabController = UITabBarController()
     private let project = ProjectPanel()
@@ -206,13 +236,23 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
     private weak var webview: WKWebView?
     private var lastProject: ProjectSnapshot?
     private var lastMoreRows: [MoreRow]?
+    private var lastMoreLayout: MoreLayout?
     private var moreHasCloseIcon = false
     private var tabIconKeys: [String: String] = [:]
     private var scale: CGFloat = 1
     private var origin: CGPoint = .zero
+    private weak var presenter: UIViewController?
+    private var panelRequest: PanelRequest?
+    private var presentedPanel: UIViewController?
+    private var presentedRequest: PanelRequest?
+    private var dismissedPanel: ChromePanel?
+    private var pendingPanelEvent: ChromeEvent?
+    private var animatePanel = true
+    private var lastActions: [ChromeAction] = []
 
     init(parent: UIViewController, webview: WKWebView) {
         self.webview = webview
+        presenter = parent
         super.init()
         overlay.frame = parent.view.bounds
         overlay.isHidden = true
@@ -240,31 +280,14 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
         overlay.actions.frame = overlay.bounds
         overlay.actions.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.addSubview(overlay.actions)
-        overlay.moreBackdrop.frame = overlay.bounds
-        overlay.moreBackdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        overlay.moreBackdrop.addAction(UIAction { [weak self] _ in
-            self?.send(ChromeEvent(kind: "more", id: "close"))
-        }, for: .touchUpInside)
-        overlay.addSubview(overlay.moreBackdrop)
-        overlay.more = more
-        overlay.addSubview(more)
-        more.send = { [weak self] event in self?.send(event) }
-        overlay.project = project
-        overlay.addSubview(project)
-        project.translatesAutoresizingMaskIntoConstraints = false
-        let idealWidth = project.widthAnchor.constraint(equalToConstant: 340)
-        idealWidth.priority = .defaultHigh
-        let safeBottom = project.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor)
-        safeBottom.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            project.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
-            project.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor),
-            project.bottomAnchor.constraint(lessThanOrEqualTo: overlay.keyboardLayoutGuide.topAnchor),
-            safeBottom,
-            project.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.88),
-            idealWidth
-        ])
-        project.send = { [weak self] event in self?.send(event) }
+        more.send = { [weak self] event in self?.closePanel(.more, event: event) }
+        project.send = { [weak self] event in
+            if event.kind == "project" && (event.id == "close" || event.id == "new") {
+                self?.closePanel(.project, event: event)
+            } else {
+                self?.send(event)
+            }
+        }
         parent.view.addSubview(overlay)
     }
 
@@ -279,11 +302,14 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
 
     func dismiss() {
         overlay.isHidden = true
-        project.present(false, animated: false)
-        more.present(false, animated: false)
+        panelRequest = nil
+        pendingPanelEvent = nil
+        animatePanel = false
+        reconcilePopover()
     }
 
     func detach() {
+        dismiss()
         tabController.willMove(toParent: nil)
         tabController.view.removeFromSuperview()
         tabController.removeFromParent()
@@ -340,45 +366,118 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
         tabController.tabBar.isHidden = !snapshot.showTabs
         tabController.tabBar.accessibilityIdentifier = "keyskin-native-tab-bar"
 
-        let animatePanels = !snapshot.reduceMotion && !UIAccessibility.isReduceMotionEnabled
+        animatePanel = !snapshot.reduceMotion && !UIAccessibility.isReduceMotionEnabled && !snapshot.otherModal
+        var requested: PanelRequest?
         if let projectSnapshot = snapshot.project {
             if lastProject != projectSnapshot || needsProjectIcons {
                 project.apply(projectSnapshot, icons: icons)
                 lastProject = projectSnapshot
             }
-            overlay.layoutIfNeeded()
-            project.present(true, anchor: anchorPoint(projectSnapshot.anchor), animated: animatePanels)
+            let safe = overlay.safeAreaLayoutGuide.layoutFrame
+            let anchor = projectSnapshot.anchor?.frame(origin: origin, scale: scale)
+                ?? CGRect(x: safe.minX, y: safe.minY, width: 1, height: 1)
+            let size = CGSize(width: min(340, safe.width * 0.88), height: max(120, safe.maxY - anchor.maxY))
+            requested = PanelRequest(kind: .project, source: projectSnapshot.source, anchor: anchor, size: size)
         } else {
-            project.present(false, animated: animatePanels && !snapshot.otherModal && snapshot.more == nil)
             lastProject = nil
         }
         if let moreSnapshot = snapshot.more {
-            let bounds = moreSnapshot.box.frame(origin: origin, scale: scale)
-            // Assign the resting bounds without disturbing a running anchor transform.
-            more.bounds.size = bounds.size
-            more.center = CGPoint(x: bounds.midX, y: bounds.midY)
             let hasCloseIcon = icons["x"] != nil
-            if lastMoreRows != moreSnapshot.rows || hasCloseIcon != moreHasCloseIcon {
-                more.apply(moreSnapshot.rows, icons: icons)
+            if lastMoreRows != moreSnapshot.rows || lastMoreLayout != moreSnapshot.layout || hasCloseIcon != moreHasCloseIcon {
+                more.apply(moreSnapshot, icons: icons)
                 lastMoreRows = moreSnapshot.rows
+                lastMoreLayout = moreSnapshot.layout
                 moreHasCloseIcon = hasCloseIcon
             }
-            more.layoutIfNeeded()
-            more.present(true, anchor: anchorPoint(moreSnapshot.anchor), animated: animatePanels)
+            let anchor = moreSnapshot.anchor.frame(origin: origin, scale: scale)
+            let size = moreSnapshot.box.frame(origin: origin, scale: scale).size
+            requested = PanelRequest(kind: .more, source: moreSnapshot.source, anchor: anchor, size: size)
         } else {
-            more.present(false, animated: animatePanels && !snapshot.otherModal && snapshot.project == nil)
             lastMoreRows = nil
         }
 
-        let visible = snapshot.project == nil ? snapshot.actions : []
-        applyActions(visible)
+        if requested?.kind != dismissedPanel { dismissedPanel = nil }
+        panelRequest = dismissedPanel == nil ? requested : nil
+        var visible = snapshot.project == nil ? snapshot.actions : []
+        for source in [requested?.source, presentedRequest?.source].compactMap({ $0 }) {
+            if !visible.contains(where: { $0.item.id == source }),
+               let action = lastActions.first(where: { $0.item.id == source }) {
+                visible.append(action)
+            }
+        }
+        lastActions = visible
+        applyActions(lastActions)
         overlay.isHidden = false
+        reconcilePopover()
         return true
     }
 
-    private func anchorPoint(_ box: ChromeRect?) -> CGPoint? {
-        guard let frame = box?.frame(origin: origin, scale: scale) else { return nil }
-        return CGPoint(x: frame.midX, y: frame.midY)
+    private func closePanel(_ kind: ChromePanel, event: ChromeEvent) {
+        guard dismissedPanel != kind else { return }
+        dismissedPanel = kind
+        panelRequest = nil
+        pendingPanelEvent = event
+        reconcilePopover()
+    }
+
+    private func reconcilePopover() {
+        if let current = presentedPanel {
+            if let panelRequest, panelRequest.kind == presentedRequest?.kind {
+                if current.preferredContentSize != panelRequest.size { current.preferredContentSize = panelRequest.size }
+                current.overrideUserInterfaceStyle = overlay.overrideUserInterfaceStyle
+                if current.popoverPresentationController?.sourceItem == nil {
+                    current.popoverPresentationController?.sourceRect = panelRequest.anchor
+                }
+                return
+            }
+            guard !current.isBeingPresented, !current.isBeingDismissed else { return }
+            current.dismiss(animated: animatePanel && panelRequest == nil) { [weak self, weak current] in
+                if let current { self?.finishPopover(current) }
+            }
+            return
+        }
+        if let event = pendingPanelEvent {
+            pendingPanelEvent = nil
+            send(event)
+        }
+        guard let panelRequest, let presenter, presenter.presentedViewController == nil else { return }
+        let controller = UIViewController()
+        controller.modalPresentationStyle = .popover
+        controller.preferredContentSize = panelRequest.size
+        controller.overrideUserInterfaceStyle = overlay.overrideUserInterfaceStyle
+        controller.view = panelRequest.kind == .project ? project : more
+        if let popover = controller.popoverPresentationController {
+            popover.delegate = self
+            popover.permittedArrowDirections = .up
+            if let source = panelRequest.source.flatMap({ slots[$0]?.button }), source.window != nil {
+                popover.sourceItem = source
+            } else {
+                // Programs or accessibility can open the web control before its native slot mounts.
+                popover.sourceView = overlay
+                popover.sourceRect = panelRequest.anchor
+            }
+        }
+        presentedPanel = controller
+        presentedRequest = panelRequest
+        presenter.present(controller, animated: animatePanel) { [weak self] in self?.reconcilePopover() }
+    }
+
+    private func finishPopover(_ controller: UIViewController) {
+        guard presentedPanel === controller else { return }
+        controller.view = nil
+        presentedPanel = nil
+        presentedRequest = nil
+        reconcilePopover()
+    }
+
+    func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        guard presentationController.presentedViewController === presentedPanel, let kind = presentedRequest?.kind else { return }
+        dismissedPanel = kind
+        panelRequest = nil
+        if pendingPanelEvent == nil { pendingPanelEvent = ChromeEvent(kind: kind.rawValue, id: "close") }
+        finishPopover(presentationController.presentedViewController)
     }
 
     private func applyActions(_ visible: [ChromeAction]) {
@@ -445,94 +544,44 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
 }
 
 @available(iOS 26.0, *)
-private class AnchoredGlassPanel: UIVisualEffectView {
-    private var shown = false
-    private var anchor: CGPoint?
-
-    init(cornerRadius: CGFloat) {
-        super.init(effect: UIGlassEffect(style: .regular))
-        clipsToBounds = true
-        layer.cornerRadius = cornerRadius
-        layer.cornerCurve = .continuous
-        accessibilityViewIsModal = true
-        contentView.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.68)
-        isHidden = true
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func present(_ visible: Bool, anchor: CGPoint? = nil, animated: Bool) {
-        if let anchor { self.anchor = anchor }
-        if !visible && !animated {
-            layer.removeAllAnimations()
-            shown = false
-            isUserInteractionEnabled = false
-            isHidden = true
-            transform = .identity
-            return
-        }
-        guard shown != visible else { return }
-        shown = visible
-        isUserInteractionEnabled = visible
-        let start = self.anchor ?? center
-        let scale = min(1, 32 / max(1, bounds.width, bounds.height))
-        let collapsed = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: start.x - center.x, ty: start.y - center.y)
-        if visible {
-            if isHidden && animated { transform = collapsed }
-            isHidden = false
-        }
-        let end = visible ? CGAffineTransform.identity : collapsed
-        if !animated {
-            layer.removeAllAnimations()
-            transform = end
-            return
-        }
-        UIView.animate(withDuration: visible ? 0.28 : 0.20, delay: 0,
-                       options: [.beginFromCurrentState, visible ? .curveEaseOut : .curveEaseIn]) {
-            self.transform = end
-        } completion: { finished in
-            if finished && !visible && !self.shown {
-                self.isHidden = true
-                self.transform = .identity
-            }
-        }
-    }
-}
-
-@available(iOS 26.0, *)
-private final class MorePanel: AnchoredGlassPanel {
+private final class MorePanel: UIView {
     var send: ((ChromeEvent) -> Void)?
     private let scroll = UIScrollView()
     private let rows = UIStackView()
+    private let layout = UIStackView()
+    private let header = UIStackView()
+    private let headerTitle = UILabel()
     private let closeButton = UIButton(type: .system)
+    private let headerLine = UIView()
+    private var sizing: [NSLayoutConstraint] = []
 
     init() {
-        super.init(cornerRadius: 24)
+        super.init(frame: .zero)
         accessibilityIdentifier = "keyskin-native-more"
-        let title = UILabel()
-        title.text = "更多"
-        title.font = .preferredFont(forTextStyle: .headline)
-        title.textColor = .label
-        title.accessibilityTraits = .header
-        title.adjustsFontForContentSizeCategory = true
-        let header = UIStackView(arrangedSubviews: [title, closeButton])
-        header.alignment = .center
+        accessibilityViewIsModal = true
+        headerTitle.text = "更多"
+        headerTitle.accessibilityTraits = .header
+        closeButton.accessibilityLabel = "关闭更多"
         closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
+        header.addArrangedSubview(headerTitle)
+        header.addArrangedSubview(closeButton)
+        header.alignment = .center
+        closeButton.setContentHuggingPriority(.required, for: .horizontal)
         rows.axis = .vertical
+        scroll.contentInsetAdjustmentBehavior = .never
         rows.translatesAutoresizingMaskIntoConstraints = false
-        let layout = UIStackView(arrangedSubviews: [header, scroll])
+        for child in [header, headerLine, scroll] { layout.addArrangedSubview(child) }
         layout.axis = .vertical
-        layout.spacing = 4
+        layout.isLayoutMarginsRelativeArrangement = true
         layout.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(layout)
+        addSubview(layout)
         scroll.addSubview(rows)
         NSLayoutConstraint.activate([
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            layout.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            layout.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            layout.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            layout.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            layout.leadingAnchor.constraint(equalTo: leadingAnchor),
+            layout.trailingAnchor.constraint(equalTo: trailingAnchor),
+            layout.topAnchor.constraint(equalTo: topAnchor),
+            layout.bottomAnchor.constraint(equalTo: bottomAnchor),
+            headerLine.heightAnchor.constraint(equalToConstant: 1),
             rows.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
             rows.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
@@ -550,48 +599,127 @@ private final class MorePanel: AnchoredGlassPanel {
         return true
     }
 
-    func apply(_ snapshot: [MoreRow], icons: [String: UIImage]) {
-        let close = ChromeItem(id: "close", title: icons["x"] == nil ? "×" : "", label: "关闭更多", icon: "x",
-                               enabled: true, selected: false, primary: false, busy: false)
-        configureGlass(closeButton, close, image: icons["x"])
+    func apply(_ snapshot: MoreSnapshot, icons: [String: UIImage]) {
+        let style = snapshot.layout
+        let primary = style.color(style.primary, fallback: .label)
+        let secondary = style.color(style.secondary, fallback: .secondaryLabel)
+        let separator = style.color(style.separator, fallback: .separator)
+        headerTitle.font = .systemFont(ofSize: style.titleSize, weight: .semibold)
+        headerTitle.textColor = primary
+        closeButton.tintColor = secondary
+        let closeIcon = icons["x"].map { icon in
+            let size = CGSize(width: style.iconSize, height: style.iconSize)
+            return UIGraphicsImageRenderer(size: size).image { _ in
+                icon.draw(in: CGRect(origin: .zero, size: size))
+            }.withRenderingMode(.alwaysTemplate)
+        }
+        closeButton.setImage(closeIcon, for: .normal)
+        closeButton.setTitle(closeIcon == nil ? "×" : nil, for: .normal)
+        header.isLayoutMarginsRelativeArrangement = true
+        header.directionalLayoutMargins.leading = style.padding
+        NSLayoutConstraint.deactivate(sizing)
+        sizing = [
+            closeButton.widthAnchor.constraint(equalToConstant: style.closeSize),
+            closeButton.heightAnchor.constraint(equalToConstant: style.closeSize),
+            header.heightAnchor.constraint(equalToConstant: style.headerHeight)
+        ]
+        NSLayoutConstraint.activate(sizing)
+        headerLine.backgroundColor = separator
+        layout.setCustomSpacing(0, after: header)
+        layout.spacing = style.rowGap
+        layout.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: style.inset,
+                                                                    bottom: style.inset, trailing: style.inset)
+        rows.spacing = style.rowGap
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for row in snapshot {
-            let item = row.item
+        for row in snapshot.rows {
             if row.heading {
                 let heading = UILabel()
-                heading.text = item.title
-                heading.font = .preferredFont(forTextStyle: .footnote)
-                heading.textColor = .secondaryLabel
+                heading.text = row.item.title
+                heading.font = .systemFont(ofSize: style.detailSize, weight: .semibold)
+                heading.textColor = secondary
                 heading.accessibilityTraits = .header
-                heading.adjustsFontForContentSizeCategory = true
-                heading.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
-                rows.addArrangedSubview(heading)
+                let section = UIStackView(arrangedSubviews: [heading])
+                section.axis = .vertical
+                section.isLayoutMarginsRelativeArrangement = true
+                section.directionalLayoutMargins = NSDirectionalEdgeInsets(top: style.padding, leading: style.padding,
+                                                                           bottom: style.smallPadding, trailing: style.padding)
+                let group = UIStackView()
+                group.axis = .vertical
+                if row.separator {
+                    let line = UIView()
+                    line.backgroundColor = separator
+                    line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+                    group.addArrangedSubview(line)
+                }
+                group.addArrangedSubview(section)
+                group.heightAnchor.constraint(greaterThanOrEqualToConstant: row.height).isActive = true
+                rows.addArrangedSubview(group)
                 continue
             }
+
+            let item = row.item
             let button = UIButton(type: .system)
-            var config = UIButton.Configuration.plain()
-            config.title = item.title
-            config.subtitle = row.detail
-            config.image = item.icon.flatMap { icons[$0] }
-            config.imagePadding = 8
-            config.baseForegroundColor = .label
-            button.configuration = config
-            button.contentHorizontalAlignment = .leading
+            let content = UIStackView()
+            content.alignment = .center
+            content.spacing = style.padding
+            content.isUserInteractionEnabled = false
+            content.accessibilityElementsHidden = true
+            content.translatesAutoresizingMaskIntoConstraints = false
+            if let image = item.icon.flatMap({ icons[$0] }) { content.addArrangedSubview(glyph(image, size: style.iconSize, color: secondary)) }
+            let name = UILabel()
+            name.text = item.title
+            name.textColor = primary
+            name.font = .systemFont(ofSize: style.titleSize)
+            name.lineBreakMode = .byTruncatingTail
+            name.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            content.addArrangedSubview(name)
+            if let detail = row.detail {
+                let value = UILabel()
+                value.text = detail
+                value.textColor = secondary
+                value.font = .systemFont(ofSize: style.detailSize)
+                value.textAlignment = .right
+                value.lineBreakMode = .byTruncatingTail
+                value.setContentHuggingPriority(.required, for: .horizontal)
+                value.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+                name.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 749), for: .horizontal)
+                content.addArrangedSubview(value)
+                value.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, multiplier: 0.48).isActive = true
+            }
+            if let image = row.trailingIcon.flatMap({ icons[$0] }) {
+                content.addArrangedSubview(glyph(image, size: style.iconSize, color: secondary))
+            }
+            button.addSubview(content)
+            NSLayoutConstraint.activate([
+                content.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: style.padding),
+                content.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -style.padding),
+                content.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: max(row.height, style.minimumRowHeight))
+            ])
             button.isEnabled = item.enabled
+            content.alpha = item.enabled ? 1 : style.disabledOpacity
             button.accessibilityLabel = item.label
             button.accessibilityValue = row.detail
             if item.selected { button.accessibilityTraits.insert(.selected) }
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             button.addAction(UIAction { [weak self] _ in
                 self?.send?(ChromeEvent(kind: "more", id: item.id))
             }, for: .primaryActionTriggered)
             rows.addArrangedSubview(button)
         }
     }
+
+    private func glyph(_ image: UIImage, size: CGFloat, color: UIColor) -> UIImageView {
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFit
+        view.tintColor = color
+        view.widthAnchor.constraint(equalToConstant: size).isActive = true
+        view.heightAnchor.constraint(equalToConstant: size).isActive = true
+        return view
+    }
 }
 
 @available(iOS 26.0, *)
-private final class ProjectPanel: AnchoredGlassPanel, UISearchBarDelegate {
+private final class ProjectPanel: UIView, UISearchBarDelegate {
     var send: ((ChromeEvent) -> Void)?
     private let rows = UIStackView()
     private let tools = UIStackView()
@@ -602,8 +730,9 @@ private final class ProjectPanel: AnchoredGlassPanel, UISearchBarDelegate {
     private let addButton = UIButton(type: .system)
 
     init() {
-        super.init(cornerRadius: 24)
+        super.init(frame: .zero)
         accessibilityIdentifier = "keyskin-native-project"
+        accessibilityViewIsModal = true
         let header = UIStackView()
         header.spacing = 12
         header.alignment = .center
@@ -632,13 +761,13 @@ private final class ProjectPanel: AnchoredGlassPanel, UISearchBarDelegate {
         layout.spacing = 8
         layout.translatesAutoresizingMaskIntoConstraints = false
         rows.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(layout)
+        addSubview(layout)
         scroll.addSubview(rows)
         NSLayoutConstraint.activate([
-            layout.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            layout.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            layout.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            layout.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            layout.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            layout.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            layout.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            layout.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
             rows.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
             rows.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
@@ -648,6 +777,11 @@ private final class ProjectPanel: AnchoredGlassPanel, UISearchBarDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func accessibilityPerformEscape() -> Bool {
+        send?(ChromeEvent(kind: "project", id: "close"))
+        return true
+    }
 
     @objc private func changeSegment() {
         send?(ChromeEvent(kind: "segment", id: String(segments.selectedSegmentIndex)))

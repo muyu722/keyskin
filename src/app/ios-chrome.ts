@@ -56,10 +56,11 @@ export function wireIOSChrome(): void {
   const desktopNav = document.querySelector<HTMLElement>("#workspace-navigation")!
   const settings = document.querySelector<HTMLElement>("#settings-workspace")!
   const project = document.querySelector<HTMLDialogElement>("#mobile-project-dialog")!
-  const projectTrigger = document.querySelector("#mobile-project-toggle")
+  const projectTrigger = document.querySelector<HTMLElement>("#mobile-project-toggle")
   const more = document.querySelector<HTMLDetailsElement>("#mobile-app-more")
   const moreTrigger = more?.querySelector("summary") ?? null
   const moreMenu = more?.querySelector<HTMLElement>(":scope > .ui-menu")
+  const palette = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
   let events: Channel<ChromeEvent> | undefined
   const ids = new WeakMap<HTMLElement, string>()
   const icons = new Map<string, string>()
@@ -153,7 +154,8 @@ export function wireIOSChrome(): void {
     icon("x")
     icon("plus")
     const search = project.querySelector<HTMLInputElement>("#source-file-search")
-    return { anchor: box(projectTrigger), segment, rows, tools, search: search && !search.closest("[hidden]") ? search.value : undefined }
+    return { anchor: box(projectTrigger), source: projectTrigger ? ids.get(projectTrigger) : undefined,
+      segment, rows, tools, search: search && !search.closest("[hidden]") ? search.value : undefined }
   }
 
   function moreContent(menu: HTMLElement, next: Map<string, HTMLElement>) {
@@ -163,6 +165,28 @@ export function wireIOSChrome(): void {
     const x = parseFloat(style.left)
     const y = parseFloat(style.top)
     if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    const number = (name: string, fallback: number) => parseFloat(style.getPropertyValue(name)) || fallback
+    const color = (name: string) => {
+      const value = style.getPropertyValue(name).trim()
+      if (!palette || !value) return
+      palette.clearRect(0, 0, 1, 1)
+      palette.fillStyle = value
+      palette.fillRect(0, 0, 1, 1)
+      return Array.from(palette.getImageData(0, 0, 1, 1).data)
+    }
+    const header = menu.querySelector<HTMLElement>(".ui-pane-header")
+    const close = header?.querySelector<HTMLElement>("button")
+    const glyph = menu.querySelector<SVGSVGElement>(":scope > button svg[data-pen-icon]")
+    // The web fallback remains the reference for the menu's dimensions and theme.
+    const layout = {
+      rowGap: parseFloat(style.rowGap) || 2, inset: parseFloat(style.paddingLeft) || 4,
+      padding: number("--space-sm", 8), smallPadding: number("--space-xs", 4),
+      titleSize: number("--font-size-md", 13), detailSize: number("--font-size-xs", 11),
+      iconSize: glyph?.width.baseVal.value || number("--icon-size-sm", 14), minimumRowHeight: number("--mobile-control-height", 44),
+      headerHeight: header?.offsetHeight || 44, closeSize: close?.offsetWidth || 28,
+      primary: color("--text"), secondary: color("--secondary"), separator: color("--line-soft"),
+      disabledOpacity: number("--disabled-opacity", 0.4),
+    }
     const rows = [...menu.querySelectorAll<HTMLElement>(":scope > .ui-menu-group-label, :scope > button")].flatMap(element => {
       if (!element.getClientRects().length) return []
       const heading = !element.matches("button")
@@ -171,10 +195,14 @@ export function wireIOSChrome(): void {
       const action = item(element, title)
       action.selected ||= element.getAttribute("aria-checked") === "true"
       if (!heading) next.set(action.id, element)
-      return [{ item: action, heading, detail: element.querySelector("small")?.textContent?.trim() }]
+      const trailing = element.querySelectorAll<SVGElement>("svg[data-pen-icon]")
+      return [{ item: action, heading, detail: element.querySelector("small")?.textContent?.trim(),
+        trailingIcon: trailing.length > 1 ? icon(trailing[trailing.length - 1]?.dataset.penIcon) : undefined,
+        height: element.offsetHeight, separator: heading && parseFloat(getComputedStyle(element).borderTopWidth) > 0 }]
     })
     icon("x")
-    return { anchor, box: { x, y, width: menu.offsetWidth, height: menu.offsetHeight }, rows }
+    return { anchor, source: moreTrigger ? item(moreTrigger).id : undefined,
+      box: { x, y, width: menu.offsetWidth, height: menu.offsetHeight }, layout, rows }
   }
 
   function handleEvent(event: ChromeEvent): void {
@@ -396,6 +424,12 @@ export function wireIOSChrome(): void {
       tabs, showTabs: !modal && !keyboard, dark: root.dataset.appTheme === "dark", width, height,
       actions: visible, project: projectOpen ? projectContent(nextProjectActions) : undefined,
       more: nativeMore, otherModal: Boolean(modal && !projectOpen), reduceMotion: root.dataset.reducedMotion === "true",
+    }
+    // UIKit keeps the source button in its hierarchy while the popover replaces it.
+    const trigger = projectOpen ? projectTrigger : nativeMore ? moreTrigger : null
+    if (trigger instanceof HTMLElement && activeElements.has(trigger)) {
+      const id = ids.get(trigger)
+      if (id) nextActions.set(id, trigger)
     }
     const signature = JSON.stringify([snapshot, icons.size])
     if (signature === previous) {

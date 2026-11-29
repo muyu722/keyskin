@@ -2707,6 +2707,7 @@ body:has(.canvas-wrap.empty) .titlebar :is(.desktop-quick-actions, .mobile-quick
     transform-origin: top right;
   }
   :root[data-ios-native-more] .mobile-app-more > .ui-menu { visibility: hidden; }
+  :root[data-ios-native-more] .mobile-app-more[open]::before { content: none; }
   @supports (width: max(1px, 2px)) {
     .mobile-app-more > .ui-menu {
       left: max(var(--mobile-page-gutter), var(--safe-area-left));

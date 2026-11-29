@@ -1531,3 +1531,4 @@ body {
 :root :is([data-ios-native-action], [data-ios-native-decoration]) { opacity: 0; filter: opacity(0); }
 :where(:root[data-ios-native-project]) .ui-mobile-sidebar { background: transparent; box-shadow: none; }
 :where(:root[data-ios-native-project]) .ui-mobile-sidebar > * { visibility: hidden; }
+:where(:root[data-ios-native-project]) .ui-mobile-sidebar::backdrop { background: transparent; }

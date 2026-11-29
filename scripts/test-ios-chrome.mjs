@@ -44,8 +44,10 @@ const html = `<!doctype html><html data-mobile-mode="edit"><meta charset="UTF-8"
     <button id="redo" data-ios-glass-group="history">Redo</button>
     <details id="mobile-app-more" class="mobile-app-more toolbar-more"><summary id="more" data-ios-glass-group="history">More</summary>
       <div class="ui-menu" style="position:fixed;top:60px;left:20px;width:225px">
+        <div class="ui-pane-header"><h2>More</h2><button class="ui-icon-button">Close</button></div>
         <div class="ui-menu-group-label">Tools</div>
-        <button id="menu-action"><span>Canvas</span><small>On</small></button>
+        <button id="menu-action"><span aria-hidden="true"><svg width="14" data-pen-icon="layers"></svg></span><span>Canvas</span><small>On</small><span aria-hidden="true"><svg data-pen-icon="chevron-right"></svg></span></button>
+        <div class="ui-menu-group-label">Other</div>
         <button id="menu-disabled" disabled><span>Disabled</span></button>
         <button hidden>Hidden action</button>
       </div>
@@ -161,8 +163,16 @@ try {
   }), [true, false])
   const more = await page.evaluate(() => window.last.more)
   assert.ok(more.anchor.width > 0 && more.box.width > more.anchor.width)
-  assert.deepEqual(more.rows.map(row => row.item.title), ["Tools", "Canvas", "Disabled"])
+  assert.equal(more.source, "more")
+  assert.deepEqual(more.rows.map(row => row.item.title), ["Tools", "Canvas", "Other", "Disabled"])
   assert.equal(more.rows[1].detail, "On")
+  assert.equal(more.rows[0].separator, false)
+  assert.equal(more.rows[2].separator, true)
+  assert.equal(more.layout.titleSize, 13)
+  assert.equal(more.layout.detailSize, 11)
+  assert.equal(more.layout.iconSize, 14)
+  assert.equal(more.layout.primary.length, 4)
+  await page.waitForFunction(() => window.last.more?.rows[1]?.trailingIcon === "chevron-right")
   await event({ kind: "more", id: "menu-disabled" })
   assert.equal(await page.evaluate(() => window.disabledClicked), undefined)
   await event({ kind: "more", id: "menu-action" })
@@ -174,6 +184,7 @@ try {
   })
   await page.waitForFunction(() => window.last.project?.anchor && !window.last.more && !document.querySelector("#mobile-app-more").open)
   assert.ok((await page.evaluate(() => window.last.project.anchor.width)) > 0)
+  assert.equal(await page.evaluate(() => window.last.project.source), "mobile-project-toggle")
   await event({ kind: "project", id: "close" })
   await page.waitForFunction(() => !window.last.project)
   await page.locator("#picker").evaluate(dialog => dialog.showModal())
