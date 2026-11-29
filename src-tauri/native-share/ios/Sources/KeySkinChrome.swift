@@ -182,7 +182,8 @@ private func configureGlass(_ button: UIButton, _ item: ChromeItem, image: UIIma
 private final class ActionSlot: UIView {
     let button = UIButton(type: .system)
     var item: ChromeItem?
-
+    var projectToolbar: UIToolbar?
+    var projectBarItem: UIBarButtonItem?
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(button)
@@ -449,7 +450,9 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
         if let popover = controller.popoverPresentationController {
             popover.delegate = self
             popover.permittedArrowDirections = .up
-            if let source = panelRequest.source.flatMap({ slots[$0]?.button }), source.window != nil {
+            if let barItem = panelRequest.source.flatMap({ slots[$0]?.projectBarItem }) {
+                popover.sourceItem = barItem
+            } else if let source = panelRequest.source.flatMap({ slots[$0]?.button }), source.window != nil {
                 popover.sourceItem = source
             } else {
                 // Programs or accessibility can open the web control before its native slot mounts.
@@ -525,9 +528,29 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
             }
             slot.isUserInteractionEnabled = action.webInput != true
             slot.accessibilityElementsHidden = action.webInput == true
-            if slot.item != item {
+                        if slot.item != item {
                 configureGlass(button, item, image: item.icon.flatMap { icons[$0] }, shared: group != nil)
                 slot.item = item
+            }
+
+            if item.id == "mobile-project-toggle" {
+                if slot.projectToolbar == nil {
+                    let toolbar = UIToolbar()
+                    let barItem = UIBarButtonItem(
+                        image: UIImage(systemName: "sidebar.left"),
+                        primaryAction: UIAction { [weak self, weak button] _ in
+                            guard let button else { return }
+                            self?.activate(button, event: nil)
+                        }
+                    )
+                    toolbar.items = [barItem]
+                    slot.addSubview(toolbar)
+                    slot.projectToolbar = toolbar
+                    slot.projectBarItem = barItem
+                }
+                slot.projectToolbar?.frame = slot.bounds
+                slot.projectBarItem?.isEnabled = item.enabled && !item.busy
+                button.isHidden = true
             }
         }
     }
