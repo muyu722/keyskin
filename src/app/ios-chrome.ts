@@ -433,11 +433,14 @@ export function wireIOSChrome(): void {
       actions: visible, project: projectOpen ? projectContent(nextProjectActions) : undefined,
       more: nativeMore, otherModal: Boolean(modal && !projectOpen), reduceMotion: root.dataset.reducedMotion === "true",
     }
-    // UIKit keeps the source button in its hierarchy while the popover replaces it.
-    const trigger = projectOpen ? projectTrigger : nativeMore ? moreTrigger : null
-    if (trigger instanceof HTMLElement && activeElements.has(trigger)) {
-      const id = ids.get(trigger)
-      if (id) nextActions.set(id, trigger)
+        // Keep native controls mounted while the project popover is open.
+    if (projectOpen) {
+      for (const [id, element] of actions) {
+        if (element.isConnected) nextActions.set(id, element)
+      }
+    } else if (nativeMore && moreTrigger instanceof HTMLElement && activeElements.has(moreTrigger)) {
+      const id = ids.get(moreTrigger)
+      if (id) nextActions.set(id, moreTrigger)
     }
     const signature = JSON.stringify([snapshot, icons.size])
     if (signature === previous) {
@@ -463,7 +466,9 @@ export function wireIOSChrome(): void {
       if (!supported) { restoreWeb(); return }
       for (const key of Object.keys(payload.icons)) sentIcons.add(key)
       previous = signature
-      nativeClips = new Map(visible.map(action => [action.item.id, action.clip]))
+      if (!projectOpen) {
+        nativeClips = new Map(visible.map(action => [action.item.id, action.clip]))
+      }
       projectActions = nextProjectActions
       moreActions = nextMoreActions
       if (!root.hasAttribute("data-ios-native-chrome")) {

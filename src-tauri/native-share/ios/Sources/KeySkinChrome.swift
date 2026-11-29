@@ -399,7 +399,7 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
 
         if requested?.kind != dismissedPanel { dismissedPanel = nil }
         panelRequest = dismissedPanel == nil ? requested : nil
-        var visible = snapshot.project == nil ? snapshot.actions : []
+        var visible = snapshot.project == nil ? snapshot.actions : lastActions
         for source in [requested?.source, presentedRequest?.source].compactMap({ $0 }) {
             if !visible.contains(where: { $0.item.id == source }),
                let action = lastActions.first(where: { $0.item.id == source }) {
