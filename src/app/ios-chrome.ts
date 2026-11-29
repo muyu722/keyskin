@@ -239,6 +239,14 @@ export function wireIOSChrome(): void {
       if (!element?.isConnected || buttonDisabled(element) || element.getAttribute("aria-busy") === "true"
         || element.dataset.state === "busy" || event.x === undefined || event.y === undefined || !hit(element, event.x, event.y)) return
       element.click()
+            if (supported === true) {
+        if (element === projectTrigger && project.open) {
+          root.setAttribute("data-ios-native-project", "")
+        }
+        if (element === moreTrigger && more?.open && mobilePortraitQuery.matches) {
+          root.setAttribute("data-ios-native-more", "")
+        }
+      }
       if (event.taps === 2 && element.id === "preview-zoom-fit") {
         element.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }))
       }
