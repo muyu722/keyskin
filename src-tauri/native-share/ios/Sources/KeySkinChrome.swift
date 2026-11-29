@@ -485,7 +485,7 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
         for id in Array(slots.keys) where !ids.contains(id) { slots.removeValue(forKey: id)?.removeFromSuperview() }
         var groupFrames: [String: CGRect] = [:]
         for action in visible {
-            guard let group = action.group else { continue }
+                        guard let group = action.group, group != "project" else { continue }
             let frame = action.clip.frame(origin: origin, scale: scale)
             groupFrames[group] = groupFrames[group]?.union(frame) ?? frame
         }
@@ -516,7 +516,12 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
             UIView.performWithoutAnimation {
                 slot.frame = parent.convert(clip, from: overlay.actions)
                 slot.clipsToBounds = clip != frame
-                button.frame = frame.offsetBy(dx: -clip.minX, dy: -clip.minY)
+                let buttonFrame = frame.offsetBy(dx: -clip.minX, dy: -clip.minY)
+                if item.id == "mobile-project-toggle" {
+                    button.frame = buttonFrame.insetBy(dx: min(6, buttonFrame.width / 8), dy: min(6, buttonFrame.height / 6))
+                } else {
+                    button.frame = buttonFrame
+                }
             }
             slot.isUserInteractionEnabled = action.webInput != true
             slot.accessibilityElementsHidden = action.webInput == true
