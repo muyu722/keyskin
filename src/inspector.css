@@ -79,9 +79,6 @@
 }
 .source .inspector-rail::before { content: ""; position: absolute; inset-block: var(--space-xs); left: 0; width: 1px; background: var(--line-soft); border-radius: var(--radius-full); pointer-events: none; }
 .source .inspector-rail::-webkit-scrollbar { display: none; }
-.source .inspector-rail[data-ios-native-surface] { background: none; border-color: transparent; box-shadow: none; }
-.source .inspector-rail[data-ios-native-surface]::before,
-.source .inspector-rail[data-ios-native-surface]::after { content: none; }
 .source .inspector-rail > .inspector-filter-open { flex: none; width: 100%; }
 .source #mobile-inspector-groups {
   flex: none;
@@ -113,6 +110,8 @@
 @media (hover: hover) { .source :is(#mobile-inspector-groups > button, .inspector-reset):hover { background: var(--hover); color: var(--text); } }
 .source :is(#mobile-inspector-groups > button, .inspector-reset):active { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .source #mobile-inspector-groups > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: var(--font-weight-medium); }
+:root[data-ios-native-chrome] .source #mobile-inspector-groups { gap: var(--space-xs); }
+:root[data-ios-native-chrome] .source #mobile-inspector-groups > button { min-height: var(--mobile-control-height); }
 .source #mobile-inspector-groups > button > .ui-icon { transition: transform var(--duration-fast) var(--ease-standard); }
 .source #mobile-inspector-groups > button:active > .ui-icon { transform: scale(0.9); }
 .source .inspector-reset { flex: none; margin-top: auto; }

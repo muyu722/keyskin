@@ -45,7 +45,10 @@ export function actionGeometry(width: number, height: number, layout: Set<Elemen
     const space = frameSpace(parent)
     let clip = clipFor(parent.parentElement ?? space.frame ?? null)
     const style = getComputedStyle(parent)
-    if (style.opacity === "0") clip = { x: 0, y: 0, width: 0, height: 0 }
+    // WebKit scrolls these surfaces on its compositor before JS can publish a new frame.
+    const scrolls = (/auto|scroll|overlay/.test(style.overflowX) && parent.scrollWidth > parent.clientWidth)
+      || (/auto|scroll|overlay/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight)
+    if (scrolls || style.opacity === "0") clip = { x: 0, y: 0, width: 0, height: 0 }
     else if (style.overflowX !== "visible" || style.overflowY !== "visible" || parent.tagName === "IFRAME") {
       const rect = parent.getBoundingClientRect()
       const sx = space.sx * (parent.offsetWidth ? rect.width / parent.offsetWidth : 1)
@@ -64,7 +67,8 @@ export function actionGeometry(width: number, height: number, layout: Set<Elemen
     if (rect.width < 20 || rect.height < 20 || (rect.width > 100 && rect.height > 100)) return
     layout.add(element)
     const style = getComputedStyle(element)
-    if (style.visibility !== "visible" || (style.opacity === "0" && !element.hasAttribute("data-ios-native-action"))) return
+    if (style.visibility !== "visible" || (style.opacity === "0"
+      && !element.matches("[data-ios-native-action], [data-ios-native-decoration]"))) return
     const space = frameSpace(element)
     const box = { x: space.x + rect.left * space.sx, y: space.y + rect.top * space.sy,
       width: rect.width * space.sx, height: rect.height * space.sy }

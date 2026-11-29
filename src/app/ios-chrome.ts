@@ -5,10 +5,10 @@ import { actionGeometry, hit, topClientPoint, type ChromeBox } from "./ios-chrom
 import { closeDialog } from "../motion"
 
 type ChromeEvent = { kind: "tab" | "action" | "project" | "segment" | "search" | "pan"; id: string; x?: number; y?: number; taps?: number }
-type ChromeItem = { id: string; title: string; label: string; icon?: string; enabled: boolean; selected: boolean; primary: boolean; busy: boolean; stacked?: boolean }
-type ChromeAction = { item: ChromeItem; box: ChromeBox; clip: ChromeBox }
+type ChromeItem = { id: string; title: string; label: string; icon?: string; enabled: boolean; selected: boolean; primary: boolean; busy: boolean }
+type ChromeAction = { item: ChromeItem; box: ChromeBox; clip: ChromeBox; group?: string; webInput?: boolean }
 
-const actionSelector = 'button, summary.ui-button, summary.ui-icon-button, [role="button"].ui-button, [role="button"].ui-icon-button'
+const actionSelector = '[data-ios-glass-group], .preview-zoom-control > button, .mobile-welcome-actions > button, .mobile-preview-return, .settings-footer-actions > button'
 const tabItems = [
   ["home", "首页", "house", "files"],
   ["edit", "编辑", "sliders-horizontal", "overview"],
@@ -89,10 +89,7 @@ export function wireIOSChrome(): void {
   function item(element: HTMLElement, title = element.innerText.trim().replace(/\s+/g, " ")): ChromeItem {
     let id = ids.get(element)
     if (!id) {
-      // Inspector rebuilds its DOM on object changes. A category retains its UIKit button.
-      id = element.matches("#mobile-inspector-groups > button")
-        ? `rail:${element.dataset.mobileInspectorGroup ?? "link"}:${title}`
-        : element.id && element.ownerDocument === document ? element.id : `action-${++nextId}`
+      id = element.id && element.ownerDocument === document ? element.id : `action-${++nextId}`
       ids.set(element, id)
     }
     const busy = element.getAttribute("aria-busy") === "true" || element.dataset.state === "busy"
@@ -102,7 +99,6 @@ export function wireIOSChrome(): void {
       enabled: !buttonDisabled(element),
       selected: element.getAttribute("aria-pressed") === "true" || element.getAttribute("aria-selected") === "true",
       primary: element.dataset.variant === "primary",
-      stacked: element.matches("#mobile-inspector-groups > button"),
       busy,
     }
   }
@@ -207,6 +203,11 @@ export function wireIOSChrome(): void {
     const visible = new Set(next.values())
     for (const element of activeElements) if (!visible.has(element)) {
       element.removeAttribute("data-ios-native-action")
+      if (element.hasAttribute("data-ios-native-decoration")) {
+        element.removeAttribute("data-ios-native-decoration")
+        activeElements.delete(element)
+        continue
+      }
       const hidden = accessibility.get(element)
       if (hidden == null) element.removeAttribute("aria-hidden")
       else element.setAttribute("aria-hidden", hidden)
@@ -218,16 +219,21 @@ export function wireIOSChrome(): void {
       activeElements.delete(element)
     }
     for (const element of visible) if (!activeElements.has(element)) {
+      activeElements.add(element)
+      if (element.matches("#device-control")) {
+        // UIKit draws the face. The real select keeps focus, accessibility and its trusted tap.
+        element.setAttribute("data-ios-native-decoration", "")
+        continue
+      }
       accessibility.set(element, element.getAttribute("aria-hidden"))
       tabStops.set(element, element.getAttribute("tabindex"))
       element.setAttribute("data-ios-native-action", "")
       element.setAttribute("aria-hidden", "true")
       element.tabIndex = -1
-      activeElements.add(element)
     }
     const nextSurfaces = new Set<HTMLElement>()
     for (const element of visible) {
-      const surface = element.closest<HTMLElement>(".preview-zoom-control.glass-module, .inspector-rail")
+      const surface = element.closest<HTMLElement>(".preview-zoom-control.glass-module")
       if (surface) nextSurfaces.add(surface)
     }
     for (const surface of surfaces) if (!nextSurfaces.has(surface)) {
@@ -285,28 +291,37 @@ export function wireIOSChrome(): void {
         observeDocument(content)
       }
     }
-    // WAAPI page slides and dialog transitions can move controls without another DOM mutation.
+    // Keep moving controls in WebKit until the transform has settled.
+    const movingRoots = new Set<Element>()
     for (const doc of [document, ...frames.map(frame => frame.contentDocument!)]) {
-      const moving = doc.getAnimations?.().some(animation => {
+      for (const animation of doc.getAnimations?.() ?? []) {
         const effect = animation.effect as KeyframeEffect | null
         const target = effect?.target
-        return animation.playState === "running" && effect?.getTiming().iterations !== Infinity && target
+        if (animation.playState === "running" && effect?.getTiming().iterations !== Infinity && target
           && (target.matches(actionSelector) || target.querySelector(actionSelector))
-          && effect.getKeyframes().some(key => "transform" in key || "translate" in key || "opacity" in key)
-      })
-      if (moving) { schedule(); break }
+          && effect.getKeyframes().some(key => "transform" in key || "translate" in key)) movingRoots.add(target)
+      }
     }
+    if (movingRoots.size) schedule()
+    const incompleteGroups = new Set<string>()
     if (!projectOpen) for (const element of controls) {
-      if (settings.contains(element) && !element.hasAttribute("data-ios-glass-action")) continue
-      if (element.matches('.ui-sound-row > .ui-icon-button, [data-readonly="true"] :disabled')) continue
-      if (element.closest("#mobile-navigation, #workspace-navigation, #preview, .simulation, .ui-project-card, .ui-segmented, #files")
-        || (element.closest(".ui-menu") && !element.matches(".ui-button, .ui-icon-button"))
-        || element.matches('[role="tab"], [role="option"], [role="treeitem"], [role="slider"], .inspector-filter-close')) continue
+      const group = element.dataset.iosGlassGroup
+      // Measure grouped actions after the iOS toolbar layout is active.
+      if (group && (!mobilePortraitQuery.matches || !root.hasAttribute("data-ios-native-chrome"))) continue
+      if (!element.getClientRects().length || getComputedStyle(element).visibility !== "visible") continue
+      const moving = group === "inspector" && root.hasAttribute("data-mobile-dock-dragging")
+        || [...movingRoots].some(target => target.contains(element))
       const geometry = measure(element)
-      if (!geometry) continue
-      const action = item(element)
-      if (!action.label || (!action.title && !action.icon && !action.busy)) continue
-      visible.push({ item: action, ...geometry })
+      const webInput = element.matches("#device-control")
+      const select = webInput ? element.querySelector("select") : null
+      const action = select ? item(element, select.selectedOptions[0]?.textContent?.split(" · ")[0]?.trim() ?? "") : item(element)
+      if (select) action.label = select.getAttribute("aria-label") ?? action.title
+      if (moving || !geometry || !action.label || (!action.title && !action.icon && !action.busy)
+        || (group && (geometry.clip.width < geometry.box.width - 0.5 || geometry.clip.height < geometry.box.height - 0.5))) {
+        if (group) incompleteGroups.add(group)
+        continue
+      }
+      visible.push({ item: action, ...geometry, group, webInput })
       nextActions.set(action.id, element)
     }
     // A shared zoom backplate belongs to the web until its entire visible button group is ready.
@@ -316,6 +331,9 @@ export function wireIOSChrome(): void {
       if (buttons.some(button => button.getClientRects().length && !ready.has(button))) {
         for (const button of buttons) nextActions.delete(ids.get(button) ?? "")
       }
+    }
+    for (const action of visible) {
+      if (action.group && incompleteGroups.has(action.group)) nextActions.delete(action.item.id)
     }
     visible = visible.filter(action => nextActions.has(action.item.id))
     if (resize) {
@@ -348,7 +366,10 @@ export function wireIOSChrome(): void {
       previous = signature
       nativeClips = new Map(visible.map(action => [action.item.id, action.clip]))
       projectActions = nextProjectActions
-      root.toggleAttribute("data-ios-native-chrome", true)
+      if (!root.hasAttribute("data-ios-native-chrome")) {
+        root.setAttribute("data-ios-native-chrome", "")
+        schedule()
+      }
       root.toggleAttribute("data-ios-native-project", projectOpen)
       syncActionElements(nextActions)
     } catch {
@@ -393,11 +414,12 @@ export function wireIOSChrome(): void {
     subtree: true, childList: true, characterData: true, attributes: true,
     attributeFilter: ["class", "style", "open", "hidden", "disabled", "inert", "title", "aria-busy", "aria-pressed", "aria-selected",
       "aria-current", "aria-label", "aria-disabled", "data-app-theme", "data-mobile-page", "data-mobile-pane", "data-mobile-mode",
-      "data-keyboard-open", "data-variant", "data-state", "data-ios-glass-action", "data-filter-miss"],
+      "data-keyboard-open", "data-variant", "data-state", "data-mobile-dock-dragging"],
   }
   observer.observe(root, changes)
   function observeDocument(doc: Document): void {
     doc.addEventListener("click", preventWebTap, true)
+    doc.addEventListener("change", schedule, true)
     for (const name of ["scroll", "load", "toggle", "close", "transitionrun", "transitionend", "transitioncancel",
       "animationstart", "animationend", "animationcancel"]) doc.addEventListener(name, schedule, true)
   }

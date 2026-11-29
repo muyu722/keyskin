@@ -2172,6 +2172,16 @@ main {
 
 .titlebar::after, .workspace-status::before { content: ""; position: absolute; inset-inline: var(--space-xs); height: 1px; background: var(--line-soft); border-radius: var(--radius-full); pointer-events: none; }
 .titlebar::after { bottom: -1px; }
+:root[data-ios-native-chrome] body.app-window { background: var(--window); }
+:root[data-ios-native-chrome] :is(.titlebar, .preview-toolbar, .canvas-multi-toolbar) {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-ios-native-chrome] :is(.titlebar, .preview-toolbar, .canvas-multi-toolbar)::before,
+:root[data-ios-native-chrome] :is(.titlebar, .preview-toolbar, .canvas-multi-toolbar)::after { content: none; }
 .workspace-status::before { top: -1px; inset-inline: var(--space-lg); }
 
 
@@ -2868,6 +2878,7 @@ body:has(.canvas-wrap.empty) .titlebar :is(.desktop-quick-actions, .mobile-quick
   :root[data-mobile-page="ai"]:not([data-mobile-settings-open]) main { --_bottom-surface: var(--material-panel); }
   :root[data-mobile-welcome="false"] #mobile-project-toggle { display: grid; place-items: center; }
   .titlebar { gap: 8px; padding-inline: max(var(--space-sm), var(--safe-area-left)) max(var(--space-sm), var(--safe-area-right)); }
+  :root[data-ios-native-chrome][data-mobile-page="edit"] main > .workspace { background: var(--window); }
   :root[data-mobile-welcome="true"] .titlebar { display: none; }
   :root[data-mobile-welcome="true"] body.app-window main { height: calc(var(--viewport-height) - var(--mobile-navigation-height)); }
   :root[data-mobile-welcome="true"] main > .workspace { grid-template-rows: minmax(0, 1fr); }
@@ -2887,6 +2898,8 @@ body:has(.canvas-wrap.empty) .titlebar :is(.desktop-quick-actions, .mobile-quick
     background-clip: padding-box;
   }
   .preview-toolbar .ui-select > select { height: inherit; }
+  :root[data-ios-native-chrome] .preview-toolbar [data-mobile-choice="theme"] { order: -1; }
+  .preview-toolbar #device-control[data-ios-native-decoration] > select { position: absolute; inset: 0; width: 100%; height: 100%; }
   @media (min-width: 361px) { .preview-toolbar .ui-input-affix { display: inline-flex; } }
   :root:not([data-mobile-mode="edit"]) .preview-toolbar { display: none; }
   .canvas-wrap.empty { padding: 0; overflow: hidden; }
@@ -3028,6 +3041,7 @@ body:has(.canvas-wrap.empty) .titlebar :is(.desktop-quick-actions, .mobile-quick
   :root[data-mobile-dock="true"] .source .ui-inspector-object { min-height: var(--mobile-control-height); gap: var(--space-sm); padding-bottom: 0; }
   :root[data-mobile-dock="true"] .source .ui-inspector-object-icon { width: var(--control-height-md); height: var(--control-height-md); border-radius: var(--radius-md); }
   :root[data-mobile-dock="true"] .source .ui-inspector-object :is(button, summary) { position: relative; z-index: 9; }
+  :root[data-ios-native-chrome][data-mobile-dock="true"] .key-inspector-title > :is(.inspector-object-actions, [data-ios-glass-group="inspector"]) { order: 1; }
   :root[data-mobile-dock="true"] .source .inspector-tabs { display: none; }
   :root[data-mobile-dock="true"] .source[data-mobile-inspector-view="source"] :is(#quick-inspector, .inspector-object-actions) { display: none; }
   :root[data-mobile-dock="true"] .source[data-mobile-key="false"] .inspector-object-actions { display: none; }

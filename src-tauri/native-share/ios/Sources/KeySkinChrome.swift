@@ -11,7 +11,6 @@ private struct ChromeItem: Decodable, Equatable {
     let selected: Bool
     let primary: Bool
     let busy: Bool
-    var stacked: Bool? = nil
 }
 
 private struct ChromeRect: Decodable {
@@ -29,6 +28,8 @@ private struct ChromeAction: Decodable {
     let item: ChromeItem
     let box: ChromeRect
     let clip: ChromeRect
+    let group: String?
+    let webInput: Bool?
 }
 
 private struct ProjectRow: Decodable, Equatable {
@@ -89,30 +90,26 @@ private class ChromeOverlay: UIView {
 
 @available(iOS 26.0, *)
 @MainActor
-private func configureGlass(_ button: UIButton, _ item: ChromeItem, image: UIImage?) {
-    var configuration = item.primary ? UIButton.Configuration.prominentGlass() : .glass()
+private func configureGlass(_ button: UIButton, _ item: ChromeItem, image: UIImage?, shared: Bool = false) {
+    var configuration: UIButton.Configuration
+    if shared { configuration = .plain() }
+    else { configuration = item.primary ? .prominentGlass() : .glass() }
     configuration.cornerStyle = .capsule
     configuration.title = item.title.isEmpty ? nil : item.title
     configuration.image = image
     configuration.imagePadding = item.title.isEmpty ? 0 : 5
-    let stacked = item.stacked == true
     configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
     configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
         var outgoing = incoming
-        outgoing.font = UIFont.systemFont(ofSize: stacked ? 11 : 15, weight: .medium)
+        outgoing.font = UIFont.systemFont(ofSize: shared ? 13 : 15, weight: .medium)
         return outgoing
     }
     configuration.titleLineBreakMode = .byTruncatingTail
-    if stacked {
-        configuration.imagePlacement = .top
-        configuration.imagePadding = 3
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
-    }
     if item.primary {
         configuration.baseBackgroundColor = .systemPurple
     } else if item.selected {
         configuration.baseForegroundColor = .systemPurple
-    }
+    } else if shared { configuration.baseForegroundColor = .label }
     configuration.showsActivityIndicator = item.busy
     button.configuration = configuration
     button.titleLabel?.numberOfLines = 1
@@ -139,12 +136,44 @@ private final class ActionSlot: UIView {
 }
 
 @available(iOS 26.0, *)
+private final class GlassActionGroup: UIView {
+    let glass: UIVisualEffectView
+
+    override init(frame: CGRect) {
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = true
+        glass = UIVisualEffectView(effect: effect)
+        super.init(frame: frame)
+        glass.cornerConfiguration = .capsule()
+        addSubview(glass)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func position(in frame: CGRect, compact: Bool) {
+        self.frame = frame
+        glass.frame = bounds.insetBy(dx: min(compact ? 6 : 2, bounds.width / 8), dy: min(6, bounds.height / 6))
+        glass.layoutIfNeeded()
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, bounds.contains(point) else { return nil }
+        // Hit regions keep their WebView sizes, including the margins around the glass.
+        for slot in glass.contentView.subviews.reversed() {
+            if let hit = slot.hitTest(convert(point, to: slot), with: event) { return hit }
+        }
+        return nil
+    }
+}
+
+@available(iOS 26.0, *)
 private final class ChromeController: NSObject, UITabBarControllerDelegate {
     private let overlay = ChromeOverlay()
     private let tabController = UITabBarController()
     private let project = ProjectPanel()
     private var controllers: [String: UIViewController] = [:]
     private var slots: [String: ActionSlot] = [:]
+    private var groups: [String: GlassActionGroup] = [:]
     private var icons: [String: UIImage] = [:]
     private var events: Channel?
     private weak var webview: WKWebView?
@@ -285,37 +314,62 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
         }
 
         let visible = snapshot.project == nil ? snapshot.actions : []
+        applyActions(visible)
+        overlay.isHidden = false
+        return true
+    }
+
+    private func applyActions(_ visible: [ChromeAction]) {
         let ids = Set(visible.map { $0.item.id })
         for id in Array(slots.keys) where !ids.contains(id) { slots.removeValue(forKey: id)?.removeFromSuperview() }
+        var groupFrames: [String: CGRect] = [:]
+        for action in visible {
+            guard let group = action.group else { continue }
+            let frame = action.clip.frame(origin: origin, scale: scale)
+            groupFrames[group] = groupFrames[group]?.union(frame) ?? frame
+        }
+        for id in Array(groups.keys) where groupFrames[id] == nil { groups.removeValue(forKey: id)?.removeFromSuperview() }
+        for (id, frame) in groupFrames {
+            let group = groups[id] ?? GlassActionGroup(frame: .zero)
+            if group.superview == nil {
+                groups[id] = group
+                overlay.actions.insertSubview(group, at: 0)
+            }
+            UIView.performWithoutAnimation { group.position(in: frame, compact: id == "project") }
+        }
         for action in visible {
             let item = action.item
             let slot = slots[item.id] ?? ActionSlot(frame: .zero)
             let button = slot.button
+            let group = action.group.flatMap { groups[$0] }
+            let parent = group?.glass.contentView ?? overlay.actions
             if slot.superview == nil {
                 button.accessibilityIdentifier = "keyskin-native-\(item.id)"
                 button.addTarget(self, action: #selector(activate(_:event:)), for: .primaryActionTriggered)
                 button.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
                 slots[item.id] = slot
-                overlay.actions.addSubview(slot)
+                parent.addSubview(slot)
             }
             let frame = action.box.frame(origin: origin, scale: scale)
             let clip = action.clip.frame(origin: origin, scale: scale)
-            slot.frame = clip
-            slot.clipsToBounds = clip != frame
-            button.frame = frame.offsetBy(dx: -clip.minX, dy: -clip.minY)
+            UIView.performWithoutAnimation {
+                slot.frame = parent.convert(clip, from: overlay.actions)
+                slot.clipsToBounds = clip != frame
+                button.frame = frame.offsetBy(dx: -clip.minX, dy: -clip.minY)
+            }
+            slot.isUserInteractionEnabled = action.webInput != true
+            slot.accessibilityElementsHidden = action.webInput == true
             if slot.item != item {
-                configureGlass(button, item, image: item.icon.flatMap { icons[$0] })
+                configureGlass(button, item, image: item.icon.flatMap { icons[$0] }, shared: group != nil)
                 slot.item = item
             }
         }
-        overlay.isHidden = false
-        return true
     }
 
     @objc private func activate(_ sender: UIButton, event: UIEvent?) {
         guard let slot = sender.superview as? ActionSlot, let id = slot.item?.id else { return }
         let touch = event?.allTouches?.first
-        let point = touch?.location(in: overlay) ?? CGPoint(x: slot.frame.midX, y: slot.frame.midY)
+        let point = touch?.location(in: overlay) ?? slot.convert(CGPoint(x: slot.bounds.midX, y: slot.bounds.midY), to: overlay)
         send(ChromeEvent(kind: "action", id: id, x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale, taps: touch?.tapCount))
     }
 

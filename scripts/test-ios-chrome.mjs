@@ -22,19 +22,32 @@ const modules = new Map([
   ["/app/canvas-interaction", 'export const isTauri = () => true; export const mobilePortraitQuery = matchMedia("(max-width: 760px)")'],
   ["/motion", "export async function closeDialog(dialog) { dialog.close() }"],
 ])
-const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+const html = `<!doctype html><html data-mobile-mode="edit"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <style>${["tokens.css", "components.css", "style.css", "inspector.css"].map(src).join("\n")}
   #scrollbox {width:110px;height:66px;overflow:auto} #scrollbox button {width:86px;height:40px}
   #zoom {display:flex;left:140px;right:auto;top:140px;bottom:auto;height:40px}
   #zoom button {width:72px;height:36px} #settings-workspace[hidden]{display:none}
+  header.titlebar { height:44px;min-height:44px }
+  #inspector button, #device-control, #appearance, #undo, #redo, #more {width:44px;height:44px}
+  #device-control {width:112px} #device-control select {width:100%;height:100%}
+  section.preview-toolbar {display:flex;height:44px}
   </style>
   <nav id="mobile-navigation"><button data-mobile-page="home" aria-current="page">Home</button>
     <button data-mobile-page="edit">Edit</button><button data-mobile-page="resources" disabled>Resources</button>
     <button data-mobile-page="ai" hidden>AI</button><button data-settings-entry="settings">Settings</button></nav>
   <nav id="workspace-navigation"></nav><section id="settings-workspace" hidden></section>
   <dialog id="mobile-project-dialog"></dialog>
+  <header class="titlebar"><button id="undo" data-ios-glass-group="history" disabled>Undo</button>
+    <button id="redo" data-ios-glass-group="history">Redo</button>
+    <button id="more" data-ios-glass-group="history">More</button></header>
+  <section class="preview-toolbar">
+    <label id="device-control" data-ios-glass-group="preview"><select aria-label="Device"><option>Phone · 1</option><option>Tablet · 2</option></select></label>
+    <button id="appearance" data-ios-glass-group="preview">Mode</button>
+  </section>
+  <section id="inspector"><button data-ios-glass-group="inspector">Source</button><button data-ios-glass-group="inspector">Close</button></section>
   <div id="scrollbox"><div style="height:45px"></div><nav id="mobile-inspector-groups">
-    <button aria-pressed="false" data-mobile-inspector-group="0">布局</button></nav><div style="height:100px"></div></div>
+    <button id="rail" aria-pressed="false">布局</button></nav><button id="delete">Delete</button>
+    <button id="scroll-action" data-ios-glass-group="scroll-test">Scroll</button><div style="height:100px"></div></div>
   <div id="zoom" class="glass-module preview-zoom-control"><button id="fit" tabindex="3" aria-hidden="false">Fit</button></div>
   <dialog id="picker"><button id="cancel">Cancel</button><iframe style="width:110px;height:64px" srcdoc="<button style='width:90px;height:38px' id='apply'>Apply</button>"></iframe></dialog>
   <script type="module">import {wireIOSChrome} from "/app/ios-chrome"; wireIOSChrome()</script>`
@@ -52,6 +65,7 @@ try {
     window.webkit = { messageHandlers: { keyskinDismissChrome: { postMessage() { window.dismissed = true } } } }
     document.addEventListener("click", e => {
       if (e.target.id === "fit") window.taps++
+      if (e.target.id === "rail") e.target.setAttribute("aria-pressed", "true")
       if (e.target.dataset.mobilePage === "edit") {
         document.querySelector('[aria-current="page"]').removeAttribute("aria-current")
         e.target.setAttribute("aria-current", "page")
@@ -78,30 +92,51 @@ try {
   assert.equal(await page.evaluate(() => window.taps), 1)
   await event({ kind: "action", id: "fit", x: rect.x - 10, y: rect.y - 10 })
   assert.equal(await page.evaluate(() => window.taps), 1)
-  const rail = () => page.evaluate(() => window.last.actions.find(a => a.item.stacked))
-  const partial = await rail()
-  assert.ok(partial.clip.height < partial.box.height)
+  const actions = () => page.evaluate(() => window.last.actions)
+  await page.waitForSelector("#device-control[data-ios-native-decoration]", { state: "attached" })
+  assert.deepEqual((await actions()).filter(a => a.group === "history").map(a => a.item.id), ["undo", "redo", "more"])
+  assert.equal((await actions()).find(a => a.item.id === "undo").item.enabled, false)
+  assert.deepEqual((await actions()).filter(a => a.group === "preview").map(a => a.item.id), ["device-control", "appearance"])
+  const device = page.locator("#device-control")
+  assert.equal((await actions()).find(a => a.webInput).item.title, "Phone")
+  assert.equal(await device.getAttribute("aria-hidden"), null)
+  assert.equal(await device.getAttribute("data-ios-native-action"), null)
+  assert.ok(await device.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === el.querySelector("select")
+  }))
+  await device.locator("select").selectOption({ label: "Tablet · 2" })
+  await page.waitForFunction(() => window.last.actions.find(a => a.webInput)?.item.title === "Tablet")
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.appTheme = theme }, theme)
+    await page.waitForFunction(theme => window.last.dark === (theme === "dark"), theme)
+    for (const selector of [".titlebar", ".preview-toolbar"]) {
+      assert.deepEqual(await page.locator(selector).evaluate(el => {
+        const css = getComputedStyle(el)
+        return [css.backgroundColor, css.boxShadow, getComputedStyle(el, "::after").content]
+      }), ["rgba(0, 0, 0, 0)", "none", "none"])
+    }
+  }
+  assert.equal((await actions()).filter(a => a.group === "inspector").length, 2)
+  await page.evaluate(() => document.documentElement.setAttribute("data-mobile-dock-dragging", ""))
+  await page.waitForFunction(() => !document.querySelector("#inspector [data-ios-native-action]"))
+  await page.evaluate(() => document.documentElement.removeAttribute("data-mobile-dock-dragging"))
+  await page.waitForSelector("#inspector [data-ios-native-action]", { state: "attached" })
   await page.locator("#scrollbox").evaluate(el => { el.scrollTop = 35 })
-  await page.waitForFunction(() => window.last.actions.some(a => a.item.stacked && a.clip.height === a.box.height))
-  assert.equal((await rail()).item.id, partial.item.id)
-  await page.locator("#mobile-inspector-groups button").evaluate(el => {
-    const next = el.cloneNode(true); next.removeAttribute("data-ios-native-action")
-    next.setAttribute("aria-pressed", "true"); el.replaceWith(next)
-  })
-  await page.waitForFunction(() => window.last.actions.some(a => a.item.stacked && a.item.selected))
-  assert.equal((await rail()).item.id, partial.item.id)
+  await page.locator("#rail").click()
+  assert.equal(await page.locator("#rail").getAttribute("aria-pressed"), "true")
+  assert.ok((await actions()).every(a => !["rail", "delete", "scroll-action"].includes(a.item.id)))
   await event({ kind: "tab", id: "edit" })
   await page.waitForFunction(() => window.last.tabs.find(t => t.id === "edit")?.selected)
   assert.equal(await page.evaluate(() => window.last.tabs.find(t => t.id === "resources").enabled), false)
   assert.equal(await page.evaluate(() => window.last.tabs.some(t => t.id === "ai")), false)
   await page.locator("#picker").evaluate(dialog => dialog.showModal())
-  await page.waitForFunction(() => !window.last.showTabs && window.last.actions.some(a => a.item.title === "Apply"))
+  await page.waitForFunction(() => !window.last.showTabs && !document.querySelector("#fit[data-ios-native-action]"))
   assert.equal(await fit.getAttribute("data-ios-native-action"), null)
   const apply = page.frameLocator("iframe").locator("#apply")
   await apply.evaluate(el => el.addEventListener("click", () => el.dataset.applied = "true"))
-  const iframeAction = await page.evaluate(() => window.last.actions.find(a => a.item.title === "Apply"))
-  await event({ kind: "action", id: iframeAction.item.id, x: iframeAction.clip.x + iframeAction.clip.width / 2,
-    y: iframeAction.clip.y + iframeAction.clip.height / 2 })
+  assert.equal(await apply.getAttribute("data-ios-native-action"), null)
+  await apply.click()
   assert.equal(await apply.getAttribute("data-applied"), "true")
   await page.locator("#picker").evaluate(dialog => dialog.close())
   await page.waitForSelector("#fit[data-ios-native-action]", { state: "attached" })
@@ -142,7 +177,7 @@ try {
   assert.equal(await fit.getAttribute("data-ios-native-action"), null)
   await fit.click()
   assert.equal(await page.evaluate(() => window.taps), 1)
-  console.log("iOS chrome bridge: acknowledgement, clipping, category reuse, tap routing, tabs, iframe dialog, backplate, resize, recovery and unsupported iOS passed")
+  console.log("iOS chrome bridge: shared ownership, real select, transparent toolbars, scroll and drag fallback, picker, tabs and recovery passed")
 } finally {
   await browser.close()
 }

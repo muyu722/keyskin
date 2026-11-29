@@ -202,7 +202,6 @@ export function wireMobileStudio(): void {
     focusSettingsTitle(event)
   })
   settingsBack.classList.add("mobile-settings-back")
-  settingsBack.setAttribute("data-ios-glass-action", "")
   settingsWorkspace.querySelector(".settings-header")!.prepend(settingsBack)
   settingsWorkspace.addEventListener("settings-enter", () => {
     if (mobilePortraitQuery.matches) settingsIndex()

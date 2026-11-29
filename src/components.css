@@ -1528,6 +1528,6 @@ body {
 }
 :root[data-ios-native-chrome] .ui-mobile-navigation:not([hidden]) { visibility: hidden; }
 /* Keep DOM geometry and hit testing for forwarding and occlusion checks. */
-:root [data-ios-native-action] { opacity: 0; filter: opacity(0); }
+:root :is([data-ios-native-action], [data-ios-native-decoration]) { opacity: 0; filter: opacity(0); }
 :where(:root[data-ios-native-project]) .ui-mobile-sidebar { background: transparent; box-shadow: none; }
 :where(:root[data-ios-native-project]) .ui-mobile-sidebar > * { visibility: hidden; }

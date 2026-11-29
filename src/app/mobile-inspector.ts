@@ -68,6 +68,7 @@ export function wireMobileInspector(): void {
     mobileInspectorResize.focus({ preventScroll: true })
   })
   done.dataset.mobileDockAction = "done"
+  done.dataset.iosGlassGroup = "inspector"
   header.append(selectAll, done)
 
   // 属性与对象源码共用停靠面板；全局源码由外壳独立处理。
