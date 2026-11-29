@@ -98,6 +98,10 @@ export function closeDialog(dialog: HTMLDialogElement, value?: string): Promise<
   const pending = closing.get(dialog)
   if (pending) return pending
   if (!dialog.open) return Promise.resolve()
+  if (dialog.id === "mobile-project-dialog" && document.documentElement.hasAttribute("data-ios-native-project")) {
+    dialog.close(value)
+    return Promise.resolve()
+  }
   const options = timing("base", "standard")
   if (!options) { dialog.close(value); return Promise.resolve() }
   const fade = { ...options, fill: "forwards" as const }

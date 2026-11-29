@@ -205,8 +205,8 @@
       <section class="workspace">
         <div class="preview-toolbar">
           <div class="preview-toolbar-start">
-            <button id="toggle-guides" class="ui-icon-button" data-variant="filled" type="button" aria-label="辅助线" title="辅助线" aria-pressed="false"><span class="system-symbol" data-icon="crosshair" aria-hidden="true"></span></button>
-            <label id="skin-state-control" class="ui-input ui-select" hidden>
+            <button id="toggle-guides" class="ui-icon-button" data-ios-glass-group="guides" data-variant="filled" type="button" aria-label="辅助线" title="辅助线" aria-pressed="false"><span class="system-symbol" data-icon="crosshair" aria-hidden="true"></span></button>
+            <label id="skin-state-control" data-ios-glass-group="guides" class="ui-input ui-select" hidden>
               <span class="skin-state-value" aria-hidden="true">默认</span>
               <select id="skin-state" aria-label="皮肤 S 状态"><option value="">默认</option></select>
             </label>
@@ -234,7 +234,7 @@
           <div class="preview-toolbar-end">
             <select id="orientation" hidden><option value="port">竖屏</option><option value="land">横屏</option></select>
             <select id="theme" hidden><option value="light">浅色</option><option value="dark">深色</option></select>
-            <button class="ui-icon-button preview-choice" data-variant="filled" type="button" data-mobile-choice="orientation" title="切换方向（当前竖屏）" aria-label="切换方向（当前竖屏）"><span class="system-symbol" data-mobile-current-icon data-icon="rectangle-vertical" aria-hidden="true"></span></button>
+            <button class="ui-icon-button preview-choice" data-ios-glass-group="preview" data-variant="filled" type="button" data-mobile-choice="orientation" title="切换方向（当前竖屏）" aria-label="切换方向（当前竖屏）"><span class="system-symbol" data-mobile-current-icon data-icon="rectangle-vertical" aria-hidden="true"></span></button>
             <button class="ui-icon-button preview-choice" data-ios-glass-group="preview" data-variant="filled" type="button" data-mobile-choice="theme" title="切换外观（当前浅色）" aria-label="切换外观（当前浅色）"><span class="system-symbol" data-mobile-current-icon data-icon="sun" aria-hidden="true"></span></button>
             <details id="mobile-preview-more" class="toolbar-more mobile-preview-more">
               <summary class="ui-icon-button" data-variant="filled" title="更多预览选项" aria-label="更多预览选项" aria-haspopup="menu"><span class="system-symbol" data-icon="sliders-horizontal" aria-hidden="true"></span></summary>

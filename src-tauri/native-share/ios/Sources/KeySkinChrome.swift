@@ -13,7 +13,7 @@ private struct ChromeItem: Decodable, Equatable {
     let busy: Bool
 }
 
-private struct ChromeRect: Decodable {
+private struct ChromeRect: Decodable, Equatable {
     let x: CGFloat
     let y: CGFloat
     let width: CGFloat
@@ -39,10 +39,23 @@ private struct ProjectRow: Decodable, Equatable {
 }
 
 private struct ProjectSnapshot: Decodable, Equatable {
+    let anchor: ChromeRect?
     let segment: Int
     let rows: [ProjectRow]
     let tools: [ChromeItem]
     let search: String?
+}
+
+private struct MoreRow: Decodable, Equatable {
+    let item: ChromeItem
+    let heading: Bool
+    let detail: String?
+}
+
+private struct MoreSnapshot: Decodable, Equatable {
+    let anchor: ChromeRect
+    let box: ChromeRect
+    let rows: [MoreRow]
 }
 
 private struct ChromeSnapshot: Decodable {
@@ -56,6 +69,9 @@ private struct ChromeSnapshot: Decodable {
     let actions: [ChromeAction]
     let icons: [String: String]
     let project: ProjectSnapshot?
+    let more: MoreSnapshot?
+    let otherModal: Bool
+    let reduceMotion: Bool
 }
 
 private struct ChromeArgs: Decodable {
@@ -74,12 +90,18 @@ private struct ChromeEvent: Encodable {
 private class ChromeOverlay: UIView {
     weak var bar: UITabBar?
     weak var project: UIView?
+    weak var more: UIView?
+    let moreBackdrop = UIControl()
     let actions = UIView()
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled, bounds.contains(point) else { return nil }
-        if let project = project, !project.isHidden {
+        if let project = project, !project.isHidden, project.isUserInteractionEnabled {
             return project.hitTest(convert(point, to: project), with: event)
+        }
+        if let more, !more.isHidden, more.isUserInteractionEnabled {
+            return more.hitTest(convert(point, to: more), with: event)
+                ?? moreBackdrop.hitTest(convert(point, to: moreBackdrop), with: event)
         }
         if let bar = bar, !bar.isHidden,
            let hit = bar.hitTest(convert(point, to: bar), with: event) { return hit }
@@ -105,6 +127,10 @@ private func configureGlass(_ button: UIButton, _ item: ChromeItem, image: UIIma
         return outgoing
     }
     configuration.titleLineBreakMode = .byTruncatingTail
+    if item.id == "skin-state-control" {
+        configuration.imagePlacement = .trailing
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2)
+    }
     if item.primary {
         configuration.baseBackgroundColor = .systemPurple
     } else if item.selected {
@@ -171,6 +197,7 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
     private let overlay = ChromeOverlay()
     private let tabController = UITabBarController()
     private let project = ProjectPanel()
+    private let more = MorePanel()
     private var controllers: [String: UIViewController] = [:]
     private var slots: [String: ActionSlot] = [:]
     private var groups: [String: GlassActionGroup] = [:]
@@ -178,6 +205,9 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
     private var events: Channel?
     private weak var webview: WKWebView?
     private var lastProject: ProjectSnapshot?
+    private var lastMoreRows: [MoreRow]?
+    private var moreHasCloseIcon = false
+    private var tabIconKeys: [String: String] = [:]
     private var scale: CGFloat = 1
     private var origin: CGPoint = .zero
 
@@ -210,6 +240,15 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
         overlay.actions.frame = overlay.bounds
         overlay.actions.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.addSubview(overlay.actions)
+        overlay.moreBackdrop.frame = overlay.bounds
+        overlay.moreBackdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.moreBackdrop.addAction(UIAction { [weak self] _ in
+            self?.send(ChromeEvent(kind: "more", id: "close"))
+        }, for: .touchUpInside)
+        overlay.addSubview(overlay.moreBackdrop)
+        overlay.more = more
+        overlay.addSubview(more)
+        more.send = { [weak self] event in self?.send(event) }
         overlay.project = project
         overlay.addSubview(project)
         project.translatesAutoresizingMaskIntoConstraints = false
@@ -225,7 +264,6 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
             project.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.88),
             idealWidth
         ])
-        project.isHidden = true
         project.send = { [weak self] event in self?.send(event) }
         parent.view.addSubview(overlay)
     }
@@ -241,6 +279,8 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
 
     func dismiss() {
         overlay.isHidden = true
+        project.present(false, animated: false)
+        more.present(false, animated: false)
     }
 
     func detach() {
@@ -276,11 +316,16 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
             let controller = controllers[item.id] ?? UIViewController()
             if controllers[item.id] == nil {
                 controller.view.backgroundColor = .clear
-                controller.tabBarItem = UITabBarItem(title: item.title, image: item.icon.flatMap { icons[$0] }, tag: 0)
+                controller.tabBarItem = UITabBarItem(title: item.title, image: nil, tag: 0)
                 controller.tabBarItem.accessibilityIdentifier = "keyskin-tab-\(item.id)"
+                controller.tabBarItem.setTitleTextAttributes([.foregroundColor: UIColor.systemPurple], for: .selected)
                 controllers[item.id] = controller
             }
-            if controller.tabBarItem.image == nil, let key = item.icon { controller.tabBarItem.image = icons[key] }
+            if let key = item.icon, tabIconKeys[item.id] != key, let image = icons[key] {
+                controller.tabBarItem.image = image
+                controller.tabBarItem.selectedImage = image.withTintColor(.systemPurple, renderingMode: .alwaysOriginal)
+                tabIconKeys[item.id] = key
+            }
             // UIKit gives disabled appearance precedence over selected. The web route guards actual activation.
             controller.tabBarItem.isEnabled = item.selected || item.enabled
             return controller
@@ -295,28 +340,45 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
         tabController.tabBar.isHidden = !snapshot.showTabs
         tabController.tabBar.accessibilityIdentifier = "keyskin-native-tab-bar"
 
+        let animatePanels = !snapshot.reduceMotion && !UIAccessibility.isReduceMotionEnabled
         if let projectSnapshot = snapshot.project {
             if lastProject != projectSnapshot || needsProjectIcons {
                 project.apply(projectSnapshot, icons: icons)
                 lastProject = projectSnapshot
             }
-            if project.isHidden {
-                project.isHidden = false
-                overlay.layoutIfNeeded()
-                if !UIAccessibility.isReduceMotionEnabled {
-                    project.transform = CGAffineTransform(translationX: -project.bounds.width, y: 0)
-                    UIView.animate(withDuration: 0.25) { self.project.transform = .identity }
-                }
-            }
+            overlay.layoutIfNeeded()
+            project.present(true, anchor: anchorPoint(projectSnapshot.anchor), animated: animatePanels)
         } else {
-            project.isHidden = true
+            project.present(false, animated: animatePanels && !snapshot.otherModal && snapshot.more == nil)
             lastProject = nil
+        }
+        if let moreSnapshot = snapshot.more {
+            let bounds = moreSnapshot.box.frame(origin: origin, scale: scale)
+            // Assign the resting bounds without disturbing a running anchor transform.
+            more.bounds.size = bounds.size
+            more.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            let hasCloseIcon = icons["x"] != nil
+            if lastMoreRows != moreSnapshot.rows || hasCloseIcon != moreHasCloseIcon {
+                more.apply(moreSnapshot.rows, icons: icons)
+                lastMoreRows = moreSnapshot.rows
+                moreHasCloseIcon = hasCloseIcon
+            }
+            more.layoutIfNeeded()
+            more.present(true, anchor: anchorPoint(moreSnapshot.anchor), animated: animatePanels)
+        } else {
+            more.present(false, animated: animatePanels && !snapshot.otherModal && snapshot.project == nil)
+            lastMoreRows = nil
         }
 
         let visible = snapshot.project == nil ? snapshot.actions : []
         applyActions(visible)
         overlay.isHidden = false
         return true
+    }
+
+    private func anchorPoint(_ box: ChromeRect?) -> CGPoint? {
+        guard let frame = box?.frame(origin: origin, scale: scale) else { return nil }
+        return CGPoint(x: frame.midX, y: frame.midY)
     }
 
     private func applyActions(_ visible: [ChromeAction]) {
@@ -383,7 +445,153 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate {
 }
 
 @available(iOS 26.0, *)
-private final class ProjectPanel: UIVisualEffectView, UISearchBarDelegate {
+private class AnchoredGlassPanel: UIVisualEffectView {
+    private var shown = false
+    private var anchor: CGPoint?
+
+    init(cornerRadius: CGFloat) {
+        super.init(effect: UIGlassEffect(style: .regular))
+        clipsToBounds = true
+        layer.cornerRadius = cornerRadius
+        layer.cornerCurve = .continuous
+        accessibilityViewIsModal = true
+        contentView.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.68)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func present(_ visible: Bool, anchor: CGPoint? = nil, animated: Bool) {
+        if let anchor { self.anchor = anchor }
+        if !visible && !animated {
+            layer.removeAllAnimations()
+            shown = false
+            isUserInteractionEnabled = false
+            isHidden = true
+            transform = .identity
+            return
+        }
+        guard shown != visible else { return }
+        shown = visible
+        isUserInteractionEnabled = visible
+        let start = self.anchor ?? center
+        let scale = min(1, 32 / max(1, bounds.width, bounds.height))
+        let collapsed = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: start.x - center.x, ty: start.y - center.y)
+        if visible {
+            if isHidden && animated { transform = collapsed }
+            isHidden = false
+        }
+        let end = visible ? CGAffineTransform.identity : collapsed
+        if !animated {
+            layer.removeAllAnimations()
+            transform = end
+            return
+        }
+        UIView.animate(withDuration: visible ? 0.28 : 0.20, delay: 0,
+                       options: [.beginFromCurrentState, visible ? .curveEaseOut : .curveEaseIn]) {
+            self.transform = end
+        } completion: { finished in
+            if finished && !visible && !self.shown {
+                self.isHidden = true
+                self.transform = .identity
+            }
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private final class MorePanel: AnchoredGlassPanel {
+    var send: ((ChromeEvent) -> Void)?
+    private let scroll = UIScrollView()
+    private let rows = UIStackView()
+    private let closeButton = UIButton(type: .system)
+
+    init() {
+        super.init(cornerRadius: 24)
+        accessibilityIdentifier = "keyskin-native-more"
+        let title = UILabel()
+        title.text = "更多"
+        title.font = .preferredFont(forTextStyle: .headline)
+        title.textColor = .label
+        title.accessibilityTraits = .header
+        title.adjustsFontForContentSizeCategory = true
+        let header = UIStackView(arrangedSubviews: [title, closeButton])
+        header.alignment = .center
+        closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
+        rows.axis = .vertical
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        let layout = UIStackView(arrangedSubviews: [header, scroll])
+        layout.axis = .vertical
+        layout.spacing = 4
+        layout.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(layout)
+        scroll.addSubview(rows)
+        NSLayoutConstraint.activate([
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            layout.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            layout.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            layout.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            layout.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            rows.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            rows.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            rows.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func close() { send?(ChromeEvent(kind: "more", id: "close")) }
+
+    override func accessibilityPerformEscape() -> Bool {
+        close()
+        return true
+    }
+
+    func apply(_ snapshot: [MoreRow], icons: [String: UIImage]) {
+        let close = ChromeItem(id: "close", title: icons["x"] == nil ? "×" : "", label: "关闭更多", icon: "x",
+                               enabled: true, selected: false, primary: false, busy: false)
+        configureGlass(closeButton, close, image: icons["x"])
+        rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for row in snapshot {
+            let item = row.item
+            if row.heading {
+                let heading = UILabel()
+                heading.text = item.title
+                heading.font = .preferredFont(forTextStyle: .footnote)
+                heading.textColor = .secondaryLabel
+                heading.accessibilityTraits = .header
+                heading.adjustsFontForContentSizeCategory = true
+                heading.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
+                rows.addArrangedSubview(heading)
+                continue
+            }
+            let button = UIButton(type: .system)
+            var config = UIButton.Configuration.plain()
+            config.title = item.title
+            config.subtitle = row.detail
+            config.image = item.icon.flatMap { icons[$0] }
+            config.imagePadding = 8
+            config.baseForegroundColor = .label
+            button.configuration = config
+            button.contentHorizontalAlignment = .leading
+            button.isEnabled = item.enabled
+            button.accessibilityLabel = item.label
+            button.accessibilityValue = row.detail
+            if item.selected { button.accessibilityTraits.insert(.selected) }
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.addAction(UIAction { [weak self] _ in
+                self?.send?(ChromeEvent(kind: "more", id: item.id))
+            }, for: .primaryActionTriggered)
+            rows.addArrangedSubview(button)
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private final class ProjectPanel: AnchoredGlassPanel, UISearchBarDelegate {
     var send: ((ChromeEvent) -> Void)?
     private let rows = UIStackView()
     private let tools = UIStackView()
@@ -394,13 +602,8 @@ private final class ProjectPanel: UIVisualEffectView, UISearchBarDelegate {
     private let addButton = UIButton(type: .system)
 
     init() {
-        super.init(effect: UIGlassEffect(style: .regular))
-        clipsToBounds = true
-        layer.cornerRadius = 24
-        layer.cornerCurve = .continuous
-        accessibilityViewIsModal = true
+        super.init(cornerRadius: 24)
         accessibilityIdentifier = "keyskin-native-project"
-        contentView.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.68)
         let header = UIStackView()
         header.spacing = 12
         header.alignment = .center

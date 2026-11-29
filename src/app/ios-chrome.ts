@@ -4,11 +4,12 @@ import { isTauri, mobilePortraitQuery } from "./canvas-interaction"
 import { actionGeometry, hit, topClientPoint, type ChromeBox } from "./ios-chrome-geometry"
 import { closeDialog } from "../motion"
 
-type ChromeEvent = { kind: "tab" | "action" | "project" | "segment" | "search" | "pan"; id: string; x?: number; y?: number; taps?: number }
+type ChromeEvent = { kind: "tab" | "action" | "project" | "more" | "segment" | "search" | "pan"; id: string; x?: number; y?: number; taps?: number }
 type ChromeItem = { id: string; title: string; label: string; icon?: string; enabled: boolean; selected: boolean; primary: boolean; busy: boolean }
 type ChromeAction = { item: ChromeItem; box: ChromeBox; clip: ChromeBox; group?: string; webInput?: boolean }
 
 const actionSelector = '[data-ios-glass-group], .preview-zoom-control > button, .mobile-welcome-actions > button, .mobile-preview-return, .settings-footer-actions > button'
+const webSelects = "#device-control, #skin-state-control"
 const tabItems = [
   ["home", "首页", "house", "files"],
   ["edit", "编辑", "sliders-horizontal", "overview"],
@@ -19,6 +20,11 @@ const tabItems = [
 
 function buttonDisabled(element: HTMLElement): boolean {
   return element.matches(':disabled, [aria-disabled="true"]') || Boolean(element.closest("[inert]"))
+}
+
+function box(element: Element | null): ChromeBox | undefined {
+  const rect = element?.getBoundingClientRect()
+  if (rect?.width && rect.height) return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
 function renderIcon(name: string): Promise<string> {
@@ -50,6 +56,10 @@ export function wireIOSChrome(): void {
   const desktopNav = document.querySelector<HTMLElement>("#workspace-navigation")!
   const settings = document.querySelector<HTMLElement>("#settings-workspace")!
   const project = document.querySelector<HTMLDialogElement>("#mobile-project-dialog")!
+  const projectTrigger = document.querySelector("#mobile-project-toggle")
+  const more = document.querySelector<HTMLDetailsElement>("#mobile-app-more")
+  const moreTrigger = more?.querySelector("summary") ?? null
+  const moreMenu = more?.querySelector<HTMLElement>(":scope > .ui-menu")
   let events: Channel<ChromeEvent> | undefined
   const ids = new WeakMap<HTMLElement, string>()
   const icons = new Map<string, string>()
@@ -75,6 +85,7 @@ export function wireIOSChrome(): void {
   let previous = ""
   let actions = new Map<string, HTMLElement>()
   let projectActions = new Map<string, HTMLElement>()
+  let moreActions = new Map<string, HTMLElement>()
 
   function icon(name: string | undefined, isTab = false): string | undefined {
     if (!name) return
@@ -142,13 +153,44 @@ export function wireIOSChrome(): void {
     icon("x")
     icon("plus")
     const search = project.querySelector<HTMLInputElement>("#source-file-search")
-    return { segment, rows, tools, search: search && !search.closest("[hidden]") ? search.value : undefined }
+    return { anchor: box(projectTrigger), segment, rows, tools, search: search && !search.closest("[hidden]") ? search.value : undefined }
+  }
+
+  function moreContent(menu: HTMLElement, next: Map<string, HTMLElement>) {
+    const anchor = box(moreTrigger)
+    if (!anchor || !menu.offsetWidth || !menu.offsetHeight) return
+    const style = getComputedStyle(menu)
+    const x = parseFloat(style.left)
+    const y = parseFloat(style.top)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    const rows = [...menu.querySelectorAll<HTMLElement>(":scope > .ui-menu-group-label, :scope > button")].flatMap(element => {
+      if (!element.getClientRects().length) return []
+      const heading = !element.matches("button")
+      const title = (heading ? element.textContent : element.querySelector(":scope > span:not([aria-hidden])")?.textContent ?? element.innerText)?.trim()
+      if (!title) return []
+      const action = item(element, title)
+      action.selected ||= element.getAttribute("aria-checked") === "true"
+      if (!heading) next.set(action.id, element)
+      return [{ item: action, heading, detail: element.querySelector("small")?.textContent?.trim() }]
+    })
+    icon("x")
+    return { anchor, box: { x, y, width: menu.offsetWidth, height: menu.offsetHeight }, rows }
   }
 
   function handleEvent(event: ChromeEvent): void {
     if (event.kind === "tab") {
       const target = route(event.id)
-      if (!document.querySelector("dialog[open]") && target && !target.hidden && !buttonDisabled(target)) target.click()
+      if (!more?.open && !document.querySelector("dialog[open]") && target && !target.hidden && !buttonDisabled(target)) target.click()
+    } else if (event.kind === "more") {
+      if (!more?.open) return
+      if (event.id === "close") more.open = false
+      else {
+        const target = moreActions.get(event.id)
+        if (target?.isConnected && target.getClientRects().length && !buttonDisabled(target)) {
+          target.click()
+          more.open = false
+        }
+      }
     } else if (event.kind === "pan") {
       const element = actions.get(event.id)
       if (!element?.isConnected || event.x === undefined || event.y === undefined) return
@@ -220,7 +262,7 @@ export function wireIOSChrome(): void {
     }
     for (const element of visible) if (!activeElements.has(element)) {
       activeElements.add(element)
-      if (element.matches("#device-control")) {
+      if (element.matches(webSelects)) {
         // UIKit draws the face. The real select keeps focus, accessibility and its trusted tap.
         element.setAttribute("data-ios-native-decoration", "")
         continue
@@ -260,9 +302,11 @@ export function wireIOSChrome(): void {
         ?? document.activeElement?.closest<HTMLDialogElement>("dialog[open]") ?? dialogs.at(-1)
       : dialogs[0]
     const projectOpen = project.open && (!modal || modal === project)
+    if (project.open && more?.open) more.open = false
     const current = (mobilePortraitQuery.matches ? mobileNav : desktopNav).querySelector<HTMLElement>('[aria-current="page"]')
     const page = current?.dataset.mobilePage ?? current?.dataset.workspacePage
-    const activeTab = !settings.hidden ? "settings" : page === "source" || page === "animation" ? "edit"
+    const activeTab = !settings.hidden ? "settings" : mobilePortraitQuery.matches && root.dataset.mobilePage ? root.dataset.mobilePage
+      : page === "source" || page === "animation" ? "edit"
       : tabItems.find(([id, , , desktop]) => id === page || desktop === page)?.[0] ?? (root.dataset.mobilePage || "home")
     const tabs = tabItems.flatMap(([id, title, name]) => {
       const target = route(id)
@@ -275,6 +319,9 @@ export function wireIOSChrome(): void {
       }]
     })
     const nextProjectActions = new Map<string, HTMLElement>()
+    const nextMoreActions = new Map<string, HTMLElement>()
+    const nativeMore = !modal && more?.open && moreMenu && mobilePortraitQuery.matches
+      && root.hasAttribute("data-ios-native-chrome") ? moreContent(moreMenu, nextMoreActions) : undefined
     const nextActions = new Map<string, HTMLElement>()
     let visible: ChromeAction[] = []
     const layout = new Set<Element>([root, document.body])
@@ -312,10 +359,14 @@ export function wireIOSChrome(): void {
       const moving = group === "inspector" && root.hasAttribute("data-mobile-dock-dragging")
         || [...movingRoots].some(target => target.contains(element))
       const geometry = measure(element)
-      const webInput = element.matches("#device-control")
+      const webInput = element.matches(webSelects)
       const select = webInput ? element.querySelector("select") : null
       const action = select ? item(element, select.selectedOptions[0]?.textContent?.split(" · ")[0]?.trim() ?? "") : item(element)
-      if (select) action.label = select.getAttribute("aria-label") ?? action.title
+      if (select) {
+        action.label = select.getAttribute("aria-label") ?? action.title
+        action.enabled = !buttonDisabled(select)
+      }
+      if (element.id === "skin-state-control") action.icon = icon("chevron-down")
       if (moving || !geometry || !action.label || (!action.title && !action.icon && !action.busy)
         || (group && (geometry.clip.width < geometry.box.width - 0.5 || geometry.clip.height < geometry.box.height - 0.5))) {
         if (group) incompleteGroups.add(group)
@@ -344,9 +395,15 @@ export function wireIOSChrome(): void {
     const snapshot = {
       tabs, showTabs: !modal && !keyboard, dark: root.dataset.appTheme === "dark", width, height,
       actions: visible, project: projectOpen ? projectContent(nextProjectActions) : undefined,
+      more: nativeMore, otherModal: Boolean(modal && !projectOpen), reduceMotion: root.dataset.reducedMotion === "true",
     }
     const signature = JSON.stringify([snapshot, icons.size])
-    if (signature === previous) { projectActions = nextProjectActions; syncActionElements(nextActions); return }
+    if (signature === previous) {
+      projectActions = nextProjectActions
+      moreActions = nextMoreActions
+      syncActionElements(nextActions)
+      return
+    }
     sending = true
     const revision = generation
     let timer: number | undefined
@@ -366,11 +423,13 @@ export function wireIOSChrome(): void {
       previous = signature
       nativeClips = new Map(visible.map(action => [action.item.id, action.clip]))
       projectActions = nextProjectActions
+      moreActions = nextMoreActions
       if (!root.hasAttribute("data-ios-native-chrome")) {
         root.setAttribute("data-ios-native-chrome", "")
         schedule()
       }
       root.toggleAttribute("data-ios-native-project", projectOpen)
+      root.toggleAttribute("data-ios-native-more", Boolean(nativeMore))
       syncActionElements(nextActions)
     } catch {
       restoreWeb()
@@ -389,9 +448,11 @@ export function wireIOSChrome(): void {
     events = undefined
     sentIcons.clear()
     projectActions.clear()
+    moreActions.clear()
     nativeClips.clear()
     syncActionElements(new Map())
     root.removeAttribute("data-ios-native-project")
+    root.removeAttribute("data-ios-native-more")
     root.removeAttribute("data-ios-native-chrome")
     // Independent of the Tauri command that just failed (or of Rust during pagehide).
     const host = window as Window & { webkit?: { messageHandlers?: { keyskinDismissChrome?: { postMessage(value: object): void } } } }
@@ -414,7 +475,7 @@ export function wireIOSChrome(): void {
     subtree: true, childList: true, characterData: true, attributes: true,
     attributeFilter: ["class", "style", "open", "hidden", "disabled", "inert", "title", "aria-busy", "aria-pressed", "aria-selected",
       "aria-current", "aria-label", "aria-disabled", "data-app-theme", "data-mobile-page", "data-mobile-pane", "data-mobile-mode",
-      "data-keyboard-open", "data-variant", "data-state", "data-mobile-dock-dragging"],
+      "data-keyboard-open", "data-variant", "data-state", "data-mobile-dock-dragging", "data-reduced-motion", "aria-checked"],
   }
   observer.observe(root, changes)
   function observeDocument(doc: Document): void {

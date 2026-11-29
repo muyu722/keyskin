@@ -2706,6 +2706,7 @@ body:has(.canvas-wrap.empty) .titlebar :is(.desktop-quick-actions, .mobile-quick
     scroll-padding-top: calc(var(--mobile-control-height) + var(--space-xs));
     transform-origin: top right;
   }
+  :root[data-ios-native-more] .mobile-app-more > .ui-menu { visibility: hidden; }
   @supports (width: max(1px, 2px)) {
     .mobile-app-more > .ui-menu {
       left: max(var(--mobile-page-gutter), var(--safe-area-left));
@@ -2899,7 +2900,7 @@ body:has(.canvas-wrap.empty) .titlebar :is(.desktop-quick-actions, .mobile-quick
   }
   .preview-toolbar .ui-select > select { height: inherit; }
   :root[data-ios-native-chrome] .preview-toolbar [data-mobile-choice="theme"] { order: -1; }
-  .preview-toolbar #device-control[data-ios-native-decoration] > select { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .preview-toolbar [data-ios-native-decoration] > select { position: absolute; inset: 0; width: 100%; height: 100%; }
   @media (min-width: 361px) { .preview-toolbar .ui-input-affix { display: inline-flex; } }
   :root:not([data-mobile-mode="edit"]) .preview-toolbar { display: none; }
   .canvas-wrap.empty { padding: 0; overflow: hidden; }
