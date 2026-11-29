@@ -429,7 +429,7 @@ export function wireIOSChrome(): void {
       watchedLayout = layout
     }
     const snapshot = {
-      tabs, showTabs: !modal && !keyboard, dark: root.dataset.appTheme === "dark", width, height,
+      tabs, showTabs: (!modal || projectOpen) && !keyboard, dark: root.dataset.appTheme === "dark", width, height,
       actions: visible, project: projectOpen ? projectContent(nextProjectActions) : undefined,
       more: nativeMore, otherModal: Boolean(modal && !projectOpen), reduceMotion: root.dataset.reducedMotion === "true",
     }

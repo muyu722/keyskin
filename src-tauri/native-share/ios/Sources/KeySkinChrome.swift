@@ -449,6 +449,7 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
         controller.view = panelRequest.kind == .project ? project : more
         if let popover = controller.popoverPresentationController {
             popover.delegate = self
+            popover.passthroughViews = []
             popover.permittedArrowDirections = .up
             if let barItem = panelRequest.source.flatMap({ slots[$0]?.projectBarItem }) {
                 popover.sourceItem = barItem
