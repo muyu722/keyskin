@@ -503,7 +503,14 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
                 groups[id] = group
                 overlay.actions.insertSubview(group, at: 0)
             }
-            UIView.performWithoutAnimation { group.position(in: frame, compact: id == "project") }
+            var adjustedFrame = frame
+            if id == "history" {
+                adjustedFrame.size.width = max(frame.width, 192)
+                adjustedFrame.origin.x = min(frame.maxX, overlay.actions.bounds.maxX - 8) - adjustedFrame.width
+            }
+            UIView.performWithoutAnimation {
+                group.position(in: adjustedFrame, compact: id == "project")
+            }
         }
         for action in visible {
             let item = action.item
