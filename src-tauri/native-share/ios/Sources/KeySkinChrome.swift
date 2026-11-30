@@ -195,6 +195,7 @@ private final class ActionSlot: UIView {
 @available(iOS 26.0, *)
 private final class GlassActionGroup: UIView {
     let glass: UIVisualEffectView
+    var historyToolbar: UIToolbar?
 
     override init(frame: CGRect) {
         let effect = UIGlassEffect(style: .regular)
@@ -213,9 +214,11 @@ private final class GlassActionGroup: UIView {
         glass.layoutIfNeeded()
     }
 
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, bounds.contains(point) else { return nil }
-        // Hit regions keep their WebView sizes, including the margins around the glass.
+        if let toolbar = historyToolbar {
+            return toolbar.hitTest(convert(point, to: toolbar), with: event)
+        }
         for slot in glass.contentView.subviews.reversed() {
             if let hit = slot.hitTest(convert(point, to: slot), with: event) { return hit }
         }
@@ -552,6 +555,48 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIPo
                 slot.projectToolbar?.frame = slot.bounds
                 slot.projectBarItem?.isEnabled = item.enabled && !item.busy
                 button.isHidden = true
+            }
+        }
+
+        if let group = groups["history"] {
+            let toolbar = group.historyToolbar ?? UIToolbar()
+
+            if group.historyToolbar == nil {
+                group.addSubview(toolbar)
+                group.historyToolbar = toolbar
+            }
+
+            toolbar.frame = group.bounds
+            group.glass.isHidden = true
+
+            let historyActions = visible
+                .filter { $0.group == "history" }
+                .sorted { $0.box.x < $1.box.x }
+
+            let items = historyActions.compactMap { action -> UIBarButtonItem? in
+                guard let slot = slots[action.item.id] else { return nil }
+
+                if slot.projectBarItem == nil {
+                    let symbol = action.item.id == "mobile-undo" ? "arrow.uturn.backward"
+                        : action.item.id == "mobile-redo" ? "arrow.uturn.forward"
+                        : "ellipsis"
+
+                    slot.projectBarItem = UIBarButtonItem(
+                        image: UIImage(systemName: symbol),
+                        primaryAction: UIAction { [weak self, weak slot] _ in
+                            guard let slot else { return }
+                            self?.activate(slot.button, event: nil)
+                        }
+                    )
+                }
+
+                slot.projectBarItem?.isEnabled = action.item.enabled && !action.item.busy
+                slot.projectBarItem?.accessibilityLabel = action.item.label
+                return slot.projectBarItem
+            }
+
+            if toolbar.items != items {
+                toolbar.setItems(items, animated: false)
             }
         }
     }
