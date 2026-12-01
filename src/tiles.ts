@@ -134,6 +134,23 @@ export function removeTileSlice(document: IniDocument, index: number): boolean {
   return removed
 }
 
+function tileSections(document: IniDocument): string[] {
+  return document.sections().filter((section) => tileSectionIndex(section) !== undefined)
+}
+
+/** Resolve a CSS image reference: BDI uses the IMG section's file position; BDS uses its numeric suffix. */
+export function tileSectionByReference(document: IniDocument, reference: number, fileOrder: boolean): string | undefined {
+  const sections = tileSections(document)
+  return fileOrder ? sections[reference - 1] : sections.find((section) => tileSectionIndex(section) === reference)
+}
+
+/** Convert a picker IMG suffix back to the platform's CSS reference number. */
+export function tileReferenceForIndex(document: IniDocument, index: number, fileOrder: boolean): number | undefined {
+  const position = tileSections(document).findIndex((section) => tileSectionIndex(section) === index)
+  if (position < 0) return
+  return fileOrder ? position + 1 : index
+}
+
 function tileSectionIndex(section: string): number | undefined {
   const match = section.match(/^IMG(\d+)$/i)
   return match ? Number(match[1]) : undefined

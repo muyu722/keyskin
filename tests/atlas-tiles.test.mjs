@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { AtlasResolver } from '../src/atlas.ts'
 import { IniDocument } from '../src/ini.ts'
-import { withTileHeader } from '../src/tiles.ts'
+import { tileReferenceForIndex, tileSectionByReference, withTileHeader } from '../src/tiles.ts'
 import { SkinArchive } from '../src/skin.ts'
 
 for (const format of ['bdi', 'bds']) {
@@ -58,6 +58,24 @@ for (const format of ['bdi', 'bds']) {
     assert.equal(archive.revision, 0)
   })
 }
+
+test('tile references round-trip shuffled IMG sections for each platform', () => {
+  const tiles = IniDocument.parse('[GLOBAL]\nTILE_NUM=7\n[IMG7]\nSOURCE_RECT=0,0,10,10\n[METADATA]\nINFO=ignored\n[IMG2]\nSOURCE_RECT=10,0,10,10\n')
+
+  assert.equal(tileReferenceForIndex(tiles, 7, true), 1)
+  assert.equal(tileReferenceForIndex(tiles, 2, true), 2)
+  assert.equal(tileSectionByReference(tiles, 1, true), 'IMG7')
+  assert.equal(tileSectionByReference(tiles, 2, true), 'IMG2')
+
+  assert.equal(tileReferenceForIndex(tiles, 7, false), 7)
+  assert.equal(tileReferenceForIndex(tiles, 2, false), 2)
+  assert.equal(tileSectionByReference(tiles, 7, false), 'IMG7')
+  assert.equal(tileSectionByReference(tiles, 2, false), 'IMG2')
+
+  assert.equal(tileReferenceForIndex(tiles, 3, true), undefined)
+  assert.equal(tileSectionByReference(tiles, 3, true), undefined)
+  assert.equal(tileSectionByReference(tiles, 3, false), undefined)
+})
 
 test('TIL headers cover the highest slice index and preserve the alpha mode', () => {
   const slice = '[IMG38]\r\nSOURCE_RECT=0,0,1,1\r\n'

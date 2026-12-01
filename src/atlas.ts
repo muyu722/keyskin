@@ -3,6 +3,7 @@ import { SkinArchive } from "./skin.ts"
 import { fontSearchDirectories, resolveFontReference } from "./font-files.ts"
 import { bdiMenuIcons, bdiToolbarIcons } from "./ios-toolbar-menu.ts"
 import { ANDROID_TOOLBAR_ICONS } from "./android-toolbar.ts"
+import { tileSectionByReference } from "./tiles.ts"
 
 export type Visual = {
   image?: ImageBitmap
@@ -440,10 +441,7 @@ export class AtlasResolver {
   }
 
   private tileSection(tiles: IniDocument, index: number): string | undefined {
-    // iOS 按文件顺序取切片，Android 按 IMG 编号取切片。
-    return this.archive.format === "bdi"
-      ? tiles.sections().filter((section) => /^IMG\d+$/i.test(section))[index - 1]
-      : `IMG${index}`
+    return tileSectionByReference(tiles, index, this.archive.format === "bdi")
   }
 
   sourceRect(styleID: string, highlighted: boolean): [number, number, number, number] | undefined {

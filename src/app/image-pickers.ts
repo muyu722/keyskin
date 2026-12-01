@@ -21,7 +21,7 @@ import { resourceImagePaths } from "../resources.ts"
 import { theme, orientation, pickerDialog, pickerFrame } from "./dom"
 import { nativePickerWindow, pickerEmitter, pickerListener } from "../picker-channel.ts"
 import { WHOLE_IMAGE_INDEX } from "../slice-picker-canvas.ts"
-import { type TileRect, nextTileIndex, tileSlices, updateTileSlice, withTileHeader } from "../tiles.ts"
+import { type TileRect, nextTileIndex, tileReferenceForIndex, tileSlices, updateTileSlice, withTileHeader } from "../tiles.ts"
 import { ssfPackage, ssfThemeFolder } from "./ssf-documents"
 
 function selectedStyleImageSections(source: "BACK_STYLE" | "FORE_STYLE"): { document: IniDocument; path: string; sections: string[] } | undefined {
@@ -239,9 +239,15 @@ export function clearImageSlicePicker(): void {
   closePickerWindow()
 }
 
-function pickerImageReference(index: number): string {
+function pickerImageReference(index: number): string | undefined {
   const name = appState.pickerPath.split("/").pop()?.replace(/\.png$/i, "") ?? appState.pickerPath
-  return index === WHOLE_IMAGE_INDEX ? name : `${name},${index}`
+  if (index === WHOLE_IMAGE_INDEX) return name
+  const archive = appState.archive
+  if (!archive || archive.format !== "bdi") return `${name},${index}`
+  const tilePath = appState.pickerPath.replace(/\.png$/i, ".til")
+  if (!archive.isText(tilePath)) return
+  const reference = tileReferenceForIndex(IniDocument.parse(archive.getText(tilePath)), index, true)
+  return reference === undefined ? undefined : `${name},${reference}`
 }
 
 export async function applyImageSliceSelection(index: number, newStyle = false): Promise<void> {
@@ -282,7 +288,8 @@ export async function applyImageSliceSelection(index: number, newStyle = false):
         appState.nativeImagePickerPayload.slices = appState.pickerSlices
         appState.nativeImagePickerPayload.selectedIndex = index
       }
-      const applied = apply(pickerImageReference(index))
+      const reference = pickerImageReference(index)
+      const applied = reference !== undefined && apply(reference)
       // 自动补切片与应用图片是一笔操作，撤销时同时恢复。
       const changes = appState.undoStack.splice(previous ? appState.undoStack.indexOf(previous) + 1 : 0)
       if (changes.length) appState.undoStack.push(changes.length === 1 ? changes[0] : { kind: "batch", changes })
@@ -294,7 +301,8 @@ export async function applyImageSliceSelection(index: number, newStyle = false):
       return
     }
     appState.pickerSelectedIndex = index
-    if (apply(pickerImageReference(index)) && appState.pickerTarget === target) clearImageSlicePicker()
+    const reference = pickerImageReference(index)
+    if (reference !== undefined && apply(reference) && appState.pickerTarget === target) clearImageSlicePicker()
   } catch (error) {
     showError(error, "应用图片")
   }
