@@ -857,3 +857,9 @@
     --workspace-navigation-hover-surface: var(--hover);
   }
 }
+
+/* UIKit reports the navigation bar bottom in CSS pixels, including its safe area. */
+:root[data-ios-native-editor] {
+  --ios-navigation-height: calc(44px + var(--safe-area-top));
+  --titlebar-height: var(--ios-navigation-height);
+}

@@ -65,6 +65,7 @@ export function wireMobileStudio(): void {
   createResource.before(createHome)
   bindDialog(mobileProjectDialog)
   mobileProjectDialog.addEventListener("close", () => {
+    if (mobileProjectDialog.open) return
     workspacePane.before(sidebarPane)
     sidebarPane.inert = mobilePortraitQuery.matches
     mobileProjectToggle.setAttribute("aria-expanded", "false")

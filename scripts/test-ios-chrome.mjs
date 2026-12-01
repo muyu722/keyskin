@@ -20,17 +20,17 @@ const modules = new Map([
     }`],
   ["/icons", 'export const createIcon = () => document.createElementNS("http://www.w3.org/2000/svg", "svg")'],
   ["/app/canvas-interaction", 'export const isTauri = () => true; export const mobilePortraitQuery = matchMedia("(max-width: 760px)")'],
-  ["/motion", "export async function closeDialog(dialog) { dialog.close() }"],
+  ["/app/mobile-menu", "export function syncMobileMenu() {}"],
 ])
-const html = `<!doctype html><html data-mobile-mode="edit"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const html = `<!doctype html><html data-mobile-mode="edit" data-mobile-page="edit"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <style>${["tokens.css", "components.css", "style.css", "inspector.css"].map(src).join("\n")}
   #scrollbox {width:110px;height:66px;overflow:auto} #scrollbox button {width:86px;height:40px}
   #zoom {display:flex;left:140px;right:auto;top:140px;bottom:auto;height:40px}
   #zoom button {width:72px;height:36px} #settings-workspace[hidden]{display:none}
   header.titlebar { height:48px;min-height:48px }
-  #inspector button, #skin-state-control, #device-control, #appearance, #orientation, #guides, #undo, #redo, #more {width:44px;height:44px}
+  #inspector button, #skin-state-control, #device-control, #appearance, #orientation, #guides, #mobile-undo, #mobile-redo, #more {width:44px;height:44px}
   #device-control {width:112px} #device-control select {width:100%;height:100%}
-  #undo {pointer-events:auto}
+  #mobile-undo {pointer-events:auto}
   #skin-state-control select {width:100%;height:100%} #mobile-project-toggle {display:block;width:44px;height:44px}
   section.preview-toolbar {display:flex;height:44px}
   </style>
@@ -38,10 +38,10 @@ const html = `<!doctype html><html data-mobile-mode="edit"><meta charset="UTF-8"
     <button data-mobile-page="edit">Edit</button><button data-mobile-page="resources" disabled>Resources</button>
     <button data-mobile-page="ai" hidden>AI</button><button data-settings-entry="settings">Settings</button></nav>
   <nav id="workspace-navigation"></nav><section id="settings-workspace" hidden></section>
-  <dialog id="mobile-project-dialog" class="ui-mobile-sidebar"><button id="mobile-files-close">Close project</button></dialog>
-  <header class="titlebar"><button id="mobile-project-toggle" data-ios-glass-group="project">Project</button>
-    <button id="undo" data-ios-glass-group="history" disabled>Undo</button>
-    <button id="redo" data-ios-glass-group="history">Redo</button>
+  <dialog id="mobile-project-dialog" class="ui-mobile-sidebar"><button id="mobile-files-close">Close project</button><div id="files"><button id="project-row" data-nav-mode="overview"><span class="nav-label">Keyboard</span></button></div></dialog>
+  <header class="titlebar"><strong id="document-name">Test skin</strong><span id="dirty" hidden>Unsaved</span><button id="mobile-project-toggle" data-ios-glass-group="project">Project</button>
+    <button id="mobile-undo" data-ios-glass-group="history" disabled>Undo</button>
+    <button id="mobile-redo" data-ios-glass-group="history">Redo</button>
     <details id="mobile-app-more" class="mobile-app-more toolbar-more"><summary id="more" data-ios-glass-group="history">More</summary>
       <div class="ui-menu" style="position:fixed;top:60px;left:20px;width:225px">
         <div class="ui-pane-header"><h2>More</h2><button class="ui-icon-button">Close</button></div>
@@ -80,6 +80,12 @@ try {
     window.webkit = { messageHandlers: { keyskinDismissChrome: { postMessage() { window.dismissed = true } } } }
     document.addEventListener("click", e => {
       if (e.target.id === "fit") window.taps++
+      if (e.target.id === "mobile-project-toggle") {
+        document.documentElement.setAttribute("data-ios-native-project", "")
+        document.querySelector("#mobile-project-dialog").show()
+      }
+      if (e.target.id === "mobile-undo") window.undoCount = (window.undoCount ?? 0) + 1
+      if (e.target.id === "project-row") window.rowClicked = true
       if (e.target.id === "menu-action") window.menuClicked = true
       if (e.target.id === "menu-disabled") window.disabledClicked = true
       if (e.target.id === "mobile-files-close") document.querySelector("#mobile-project-dialog").close()
@@ -112,8 +118,26 @@ try {
   assert.equal(await page.evaluate(() => window.taps), 1)
   const actions = () => page.evaluate(() => window.last.actions)
   await page.waitForSelector("#device-control[data-ios-native-decoration]", { state: "attached" })
-  assert.deepEqual((await actions()).filter(a => a.group === "history").map(a => a.item.id), ["undo", "redo", "more"])
-  assert.equal((await actions()).find(a => a.item.id === "undo").item.enabled, false)
+  assert.equal((await actions()).filter(a => ["history", "project"].includes(a.group)).length, 0)
+  assert.equal(await page.evaluate(() => window.last.editor.undo.enabled), false)
+  assert.equal(await page.evaluate(() => window.last.editor.title), "Test skin")
+  assert.equal(await page.locator("header.titlebar").getAttribute("aria-hidden"), "true")
+  await event({ kind: "command", id: "undo" })
+  assert.equal(await page.evaluate(() => window.undoCount), undefined)
+  await page.locator("#mobile-undo").evaluate(el => { el.disabled = false })
+  await page.waitForFunction(() => window.last.editor.undo.enabled)
+  await event({ kind: "command", id: "undo" })
+  assert.equal(await page.evaluate(() => window.undoCount), 1)
+  await page.locator("#mobile-undo").evaluate(el => { el.dataset.state = "busy" })
+  await event({ kind: "command", id: "undo" })
+  assert.equal(await page.evaluate(() => window.undoCount), 1)
+  await page.locator("#mobile-undo").evaluate(el => { delete el.dataset.state })
+  await page.locator("#dirty").evaluate(el => { el.hidden = false })
+  await page.waitForFunction(() => window.last.editor.dirty)
+  await event({ kind: "layout", id: "editor", y: 103 })
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ios-navigation-height")), "103px")
+  await event({ kind: "layout", id: "editor", y: -1 })
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ios-navigation-height")), "103px")
   assert.deepEqual((await actions()).filter(a => a.group === "preview").map(a => a.item.id), ["device-control", "appearance", "orientation"])
   assert.deepEqual((await actions()).filter(a => a.group === "guides").map(a => a.item.id), ["guides", "skin-state-control"])
   const device = page.locator("#device-control")
@@ -151,42 +175,35 @@ try {
   await page.waitForFunction(() => window.last.tabs.find(t => t.id === "edit")?.selected)
   assert.equal(await page.evaluate(() => window.last.tabs.find(t => t.id === "resources").enabled), false)
   assert.equal(await page.evaluate(() => window.last.tabs.some(t => t.id === "ai")), false)
-  await page.evaluate(() => {
-    document.documentElement.dataset.mobilePage = "edit"
-    document.querySelector('#mobile-navigation [data-mobile-page="edit"]').disabled = true
-    document.querySelector("#mobile-app-more").open = true
-  })
-  await page.waitForSelector("html[data-ios-native-more]", { state: "attached" })
-  assert.deepEqual(await page.evaluate(() => {
-    const edit = window.last.tabs.find(t => t.id === "edit")
-    return [edit.selected, edit.enabled]
-  }), [true, false])
-  const more = await page.evaluate(() => window.last.more)
-  assert.ok(more.anchor.width > 0 && more.box.width > more.anchor.width)
-  assert.equal(more.source, "more")
-  assert.deepEqual(more.rows.map(row => row.item.title), ["Tools", "Canvas", "Other", "Disabled"])
-  assert.equal(more.rows[1].detail, "On")
-  assert.equal(more.rows[0].separator, false)
-  assert.equal(more.rows[2].separator, true)
-  assert.equal(more.layout.titleSize, 13)
-  assert.equal(more.layout.detailSize, 11)
-  assert.equal(more.layout.iconSize, 14)
-  assert.equal(more.layout.primary.length, 4)
-  await page.waitForFunction(() => window.last.more?.rows[1]?.trailingIcon === "chevron-right")
+  const menu = await page.evaluate(() => window.last.editor.rows)
+  assert.deepEqual(menu.map(row => row.item.title), ["Tools", "Canvas", "Other", "Disabled"])
+  assert.equal(menu[1].detail, "On")
+  assert.ok(menu.every(row => !("box" in row) && !("height" in row)))
+  assert.equal(await page.locator("#mobile-app-more").evaluate(el => el.open), false)
   await event({ kind: "more", id: "menu-disabled" })
   assert.equal(await page.evaluate(() => window.disabledClicked), undefined)
   await event({ kind: "more", id: "menu-action" })
-  await page.waitForFunction(() => window.menuClicked && !document.querySelector("#mobile-app-more").open
-    && !document.documentElement.hasAttribute("data-ios-native-more"))
-  await page.evaluate(() => {
-    document.querySelector("#mobile-app-more").open = true
-    document.querySelector("#mobile-project-dialog").showModal()
-  })
-  await page.waitForFunction(() => window.last.project?.anchor && !window.last.more && !document.querySelector("#mobile-app-more").open)
-  assert.ok((await page.evaluate(() => window.last.project.anchor.width)) > 0)
-  assert.equal(await page.evaluate(() => window.last.project.source), "mobile-project-toggle")
+  assert.equal(await page.evaluate(() => window.menuClicked), true)
+  assert.equal(await page.locator("#mobile-app-more").evaluate(el => el.open), false)
+  await event({ kind: "command", id: "project" })
+  await page.waitForFunction(() => window.last.project?.rows.length === 1)
+  assert.equal(await page.locator("#mobile-project-dialog").evaluate(el => el.matches(":modal")), false)
+  assert.equal(await page.evaluate(() => window.last.showTabs), true)
+  assert.equal(await page.evaluate(() => window.last.otherModal), false)
+  await page.evaluate(() => { document.documentElement.dataset.keyboardOpen = "true" })
+  await page.waitForTimeout(50)
+  assert.equal(await page.evaluate(() => window.last.showTabs), true, "project search must not hide the background tab bar")
+  await page.evaluate(() => { delete document.documentElement.dataset.keyboardOpen })
+  assert.equal(await fit.getAttribute("data-ios-native-action"), "")
+  await event({ kind: "command", id: "undo" })
+  assert.equal(await page.evaluate(() => window.undoCount), 1)
   await event({ kind: "project", id: "close" })
   await page.waitForFunction(() => !window.last.project)
+  assert.equal(await page.evaluate(() => window.last.showTabs), true)
+  await event({ kind: "command", id: "project" })
+  await page.waitForFunction(() => window.last.project?.rows.length === 1)
+  await event({ kind: "project", id: "project-row" })
+  await page.waitForFunction(() => window.rowClicked && !window.last.project)
   await page.locator("#picker").evaluate(dialog => dialog.showModal())
   await page.waitForFunction(() => !window.last.showTabs && !document.querySelector("#fit[data-ios-native-action]"))
   assert.equal(await fit.getAttribute("data-ios-native-action"), null)
@@ -234,7 +251,7 @@ try {
   assert.equal(await fit.getAttribute("data-ios-native-action"), null)
   await fit.click()
   assert.equal(await page.evaluate(() => window.taps), 1)
-  console.log("iOS chrome bridge: shared ownership, real select, transparent toolbars, scroll and drag fallback, picker, tabs and recovery passed")
+  console.log("Simulated iOS chrome bridge (not UIKit validation): shared ownership, real select, transparent toolbars, scroll and drag fallback, picker, tabs and recovery passed")
 } finally {
   await browser.close()
 }

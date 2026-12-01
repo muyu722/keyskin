@@ -7,6 +7,7 @@ import { dismissStartupDisclaimer, openEditorTemplate } from "../tests/helpers/o
 import { chromium } from "playwright"
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { ssfFixture } from "../tests/helpers/ssf-fixture.mjs"
 import { SkinArchive } from "../src/skin.ts"
 import { convertBdaArchive } from "../src/bda-convert.ts"
@@ -18,7 +19,7 @@ const mode = process.argv[2] ?? "compare"
 const animatedBda = bdaAnimatedSkinBytes()
 const animatedBds = await convertBdaArchive(SkinArchive.open(animatedBda, "bda"), bdsBaseArchive()).archive.platformBytesAsync("bds")
 const only = process.argv[3]
-const root = new URL("..", import.meta.url).pathname
+const root = fileURLToPath(new URL("..", import.meta.url))
 const dir = join(root, ".ui-baseline")
 const outDir = mode === "save" ? dir : join(root, ".ui-current")
 mkdirSync(outDir, { recursive: true })

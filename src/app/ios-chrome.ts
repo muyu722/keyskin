@@ -1,10 +1,10 @@
+import { syncMobileMenu } from "./mobile-menu"
 import { Channel, invoke } from "@tauri-apps/api/core"
 import { createIcon } from "../icons"
 import { isTauri, mobilePortraitQuery } from "./canvas-interaction"
 import { actionGeometry, hit, topClientPoint, type ChromeBox } from "./ios-chrome-geometry"
-import { closeDialog } from "../motion"
 
-type ChromeEvent = { kind: "tab" | "action" | "project" | "more" | "segment" | "search" | "pan"; id: string; x?: number; y?: number; taps?: number }
+type ChromeEvent = { kind: "tab" | "action" | "project" | "more" | "segment" | "search" | "pan" | "command" | "layout"; id: string; x?: number; y?: number; taps?: number; dismissed?: boolean }
 type ChromeItem = { id: string; title: string; label: string; icon?: string; enabled: boolean; selected: boolean; primary: boolean; busy: boolean }
 type ChromeAction = { item: ChromeItem; box: ChromeBox; clip: ChromeBox; group?: string; webInput?: boolean }
 
@@ -20,11 +20,6 @@ const tabItems = [
 
 function buttonDisabled(element: HTMLElement): boolean {
   return element.matches(':disabled, [aria-disabled="true"]') || Boolean(element.closest("[inert]"))
-}
-
-function box(element: Element | null): ChromeBox | undefined {
-  const rect = element?.getBoundingClientRect()
-  if (rect?.width && rect.height) return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
 function renderIcon(name: string): Promise<string> {
@@ -58,9 +53,10 @@ export function wireIOSChrome(): void {
   const project = document.querySelector<HTMLDialogElement>("#mobile-project-dialog")!
   const projectTrigger = document.querySelector<HTMLElement>("#mobile-project-toggle")
   const more = document.querySelector<HTMLDetailsElement>("#mobile-app-more")
-  const moreTrigger = more?.querySelector("summary") ?? null
   const moreMenu = more?.querySelector<HTMLElement>(":scope > .ui-menu")
-  const palette = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  const titlebar = document.querySelector<HTMLElement>("header.titlebar")
+  const titlebarAccessibility = titlebar?.getAttribute("aria-hidden")
+  let commands = new Map<string, HTMLElement>()
   let events: Channel<ChromeEvent> | undefined
   const ids = new WeakMap<HTMLElement, string>()
   const icons = new Map<string, string>()
@@ -88,9 +84,9 @@ export function wireIOSChrome(): void {
   let projectActions = new Map<string, HTMLElement>()
   let moreActions = new Map<string, HTMLElement>()
 
-  function icon(name: string | undefined, isTab = false): string | undefined {
+  function icon(name: string | undefined): string | undefined {
     if (!name) return
-    const key = isTab ? `tab:${name}` : name
+    const key = name
     if (icons.has(key)) return key
     if (!loadingIcons.has(key)) {
       loadingIcons.add(key)
@@ -131,13 +127,13 @@ export function wireIOSChrome(): void {
       "#files .nav-group > summary, #files button[data-nav-mode], #files .source-root-row, #files .source-folder-row, #files .source-file-row",
     )].flatMap(element => {
       if (!element.getClientRects().length) return []
-      const title = element.querySelector(".nav-label")?.textContent?.trim() ?? element.innerText.trim()
+      const title = element.querySelector(".nav-label")?.textContent?.trim() ?? element.textContent?.trim() ?? ""
       if (!title) return []
       const row = item(element, title)
       const current = element.getAttribute("aria-current")
       if (current && current !== "false") row.selected = true
       projectActions.set(row.id, element)
-      const heading = element.matches(".nav-section, .source-root-row, .source-folder-row")
+      const heading = element.matches("summary, .nav-section, .source-root-row, .source-folder-row")
       let depth = 0
       for (let ancestor = element.parentElement; ancestor && ancestor.id !== "files"; ancestor = ancestor.parentElement) {
         if (ancestor.matches(".nav-group-body, .source-tree-group")) depth++
@@ -154,71 +150,69 @@ export function wireIOSChrome(): void {
     icon("x")
     icon("plus")
     const search = project.querySelector<HTMLInputElement>("#source-file-search")
-    return { anchor: box(projectTrigger), source: projectTrigger ? ids.get(projectTrigger) : undefined,
-      segment, rows, tools, search: search && !search.closest("[hidden]") ? search.value : undefined }
+    return { segment, rows, tools, search: search && !search.closest("[hidden]") ? search.value : undefined }
   }
 
-  function moreContent(menu: HTMLElement, next: Map<string, HTMLElement>) {
-    const anchor = box(moreTrigger)
-    if (!anchor || !menu.offsetWidth || !menu.offsetHeight) return
-    const style = getComputedStyle(menu)
-    const x = parseFloat(style.left)
-    const y = parseFloat(style.top)
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return
-    const number = (name: string, fallback: number) => parseFloat(style.getPropertyValue(name)) || fallback
-    const color = (name: string) => {
-      const value = style.getPropertyValue(name).trim()
-      if (!palette || !value) return
-      palette.clearRect(0, 0, 1, 1)
-      palette.fillStyle = value
-      palette.fillRect(0, 0, 1, 1)
-      return Array.from(palette.getImageData(0, 0, 1, 1).data)
+  // Navigation consumes semantic state, never DOM button coordinates.
+  function editorContent(next: Map<string, HTMLElement>, menuActions: Map<string, HTMLElement>) {
+    if (!mobilePortraitQuery.matches || !settings.hidden || root.dataset.mobilePage !== "edit"
+      || !titlebar?.getClientRects().length) return
+    syncMobileMenu()
+    const command = (id: string, element: HTMLElement | null) => {
+      if (!element) return
+      next.set(id, element)
+      return { ...item(element, ""), id, icon: undefined }
     }
-    const header = menu.querySelector<HTMLElement>(".ui-pane-header")
-    const close = header?.querySelector<HTMLElement>("button")
-    const glyph = menu.querySelector<SVGSVGElement>(":scope > button svg[data-pen-icon]")
-    // The web fallback remains the reference for the menu's dimensions and theme.
-    const layout = {
-      rowGap: parseFloat(style.rowGap) || 2, inset: parseFloat(style.paddingLeft) || 4,
-      padding: number("--space-sm", 8), smallPadding: number("--space-xs", 4),
-      titleSize: number("--font-size-md", 13), detailSize: number("--font-size-xs", 11),
-      iconSize: glyph?.width.baseVal.value || number("--icon-size-sm", 14), minimumRowHeight: number("--mobile-control-height", 44),
-      headerHeight: header?.offsetHeight || 44, closeSize: close?.offsetWidth || 28,
-      primary: color("--text"), secondary: color("--secondary"), separator: color("--line-soft"),
-      disabledOpacity: number("--disabled-opacity", 0.4),
+    const title = document.querySelector<HTMLElement>("#document-name")
+    const rows = [...moreMenu?.querySelectorAll<HTMLElement>(":scope > .ui-menu-group-label, :scope > button") ?? []]
+      .filter(element => !element.closest("[hidden]"))
+      .map(element => {
+        const heading = !element.matches("button")
+        const text = (heading ? element.textContent : element.querySelector(":scope > span:not([aria-hidden])")?.textContent
+          ?? element.textContent)?.trim() ?? ""
+        const action = item(element, text)
+        action.icon = element.querySelector<SVGElement>("svg[data-pen-icon]")?.dataset.penIcon
+        action.selected ||= element.getAttribute("aria-checked") === "true"
+        if (!heading) menuActions.set(action.id, element)
+        return { item: action, heading, detail: element.querySelector("small")?.textContent?.trim() }
+      })
+    return {
+      title: title?.textContent?.trim() || "键设",
+      dirty: document.querySelector<HTMLElement>("#dirty")?.hidden === false,
+      project: command("project", projectTrigger), undo: command("undo", document.querySelector("#mobile-undo")),
+      redo: command("redo", document.querySelector("#mobile-redo")), rename: command("rename", title), rows,
     }
-    const rows = [...menu.querySelectorAll<HTMLElement>(":scope > .ui-menu-group-label, :scope > button")].flatMap(element => {
-      if (!element.getClientRects().length) return []
-      const heading = !element.matches("button")
-      const title = (heading ? element.textContent : element.querySelector(":scope > span:not([aria-hidden])")?.textContent ?? element.innerText)?.trim()
-      if (!title) return []
-      const action = item(element, title)
-      action.selected ||= element.getAttribute("aria-checked") === "true"
-      if (!heading) next.set(action.id, element)
-      const trailing = element.querySelectorAll<SVGElement>("svg[data-pen-icon]")
-      return [{ item: action, heading, detail: element.querySelector("small")?.textContent?.trim(),
-        trailingIcon: trailing.length > 1 ? icon(trailing[trailing.length - 1]?.dataset.penIcon) : undefined,
-        height: element.offsetHeight, separator: heading && parseFloat(getComputedStyle(element).borderTopWidth) > 0 }]
-    })
-    icon("x")
-    return { anchor, source: moreTrigger ? item(moreTrigger).id : undefined,
-      box: { x, y, width: menu.offsetWidth, height: menu.offsetHeight }, layout, rows }
+  }
+
+  function syncEditorHeader(active: boolean): void {
+    root.toggleAttribute("data-ios-native-editor", active)
+    if (!titlebar) return
+    if (active) titlebar.setAttribute("aria-hidden", "true")
+    else if (titlebarAccessibility == null) titlebar.removeAttribute("aria-hidden")
+    else titlebar.setAttribute("aria-hidden", titlebarAccessibility)
+  }
+
+  function canExecute(element: HTMLElement | undefined): element is HTMLElement {
+    return Boolean(element?.isConnected && !element.closest("[hidden]") && !buttonDisabled(element)
+      && element.getAttribute("aria-busy") !== "true" && element.dataset.state !== "busy")
   }
 
   function handleEvent(event: ChromeEvent): void {
-    if (event.kind === "tab") {
+    if (event.kind === "layout") {
+      if (event.y !== undefined && Number.isFinite(event.y) && event.y > 0) {
+        const height = `${event.y}px`
+        if (root.style.getPropertyValue("--ios-navigation-height") !== height) root.style.setProperty("--ios-navigation-height", height)
+      }
+    } else if (event.kind === "command" || event.kind === "more") {
+      // Revalidate when a native action arrives; a modal or the document may have changed.
+      if (!root.hasAttribute("data-ios-native-editor") || root.dataset.mobilePage !== "edit"
+        || !settings.hidden || project.open || document.querySelector("dialog[open]")) return
+      if (event.kind === "more") syncMobileMenu()
+      const target = (event.kind === "command" ? commands : moreActions).get(event.id)
+      if (canExecute(target)) target.click()
+    } else if (event.kind === "tab") {
       const target = route(event.id)
       if (!more?.open && !document.querySelector("dialog[open]") && target && !target.hidden && !buttonDisabled(target)) target.click()
-    } else if (event.kind === "more") {
-      if (!more?.open) return
-      if (event.id === "close") more.open = false
-      else {
-        const target = moreActions.get(event.id)
-        if (target?.isConnected && target.getClientRects().length && !buttonDisabled(target)) {
-          target.click()
-          more.open = false
-        }
-      }
     } else if (event.kind === "pan") {
       const element = actions.get(event.id)
       if (!element?.isConnected || event.x === undefined || event.y === undefined) return
@@ -239,29 +233,26 @@ export function wireIOSChrome(): void {
       if (!element?.isConnected || buttonDisabled(element) || element.getAttribute("aria-busy") === "true"
         || element.dataset.state === "busy" || event.x === undefined || event.y === undefined || !hit(element, event.x, event.y)) return
       element.click()
-            if (supported === true) {
-        if (element === projectTrigger && project.open) {
-          root.setAttribute("data-ios-native-project", "")
-        }
-        if (element === moreTrigger && more?.open && mobilePortraitQuery.matches) {
-          root.setAttribute("data-ios-native-more", "")
-        }
-      }
       if (event.taps === 2 && element.id === "preview-zoom-fit") {
         element.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }))
       }
     } else if (project.open) {
+      if (event.dismissed) project.close()
       if (event.kind === "segment") {
         project.querySelector<HTMLElement>(event.id === "1" ? '[data-sidebar-view="source"]' : '[data-sidebar-view="overview"]')?.click()
       } else if (event.kind === "search") {
         const field = project.querySelector<HTMLInputElement>("#source-file-search")
         if (field) { field.value = event.id; field.dispatchEvent(new Event("input", { bubbles: true })) }
-      } else if (event.id === "close") project.querySelector<HTMLElement>("#mobile-files-close")?.click()
-      else if (event.id === "new") void closeDialog(project).then(() => document.querySelector<HTMLElement>("#new")?.click())
+      } else if (event.id === "close") project.close()
+      else if (event.id === "new") { project.close(); document.querySelector<HTMLElement>("#new")?.click() }
       else {
         const target = projectActions.get(event.id)
-        if (target?.matches(".source-folder-row")) target.querySelector<HTMLElement>(".source-disclosure")?.click()
-        else if (target?.isConnected && !buttonDisabled(target)) target.click()
+        if (!canExecute(target)) return
+        if (target.matches(".source-folder-row")) target.querySelector<HTMLElement>(".source-disclosure")?.click()
+        else {
+          if (!target.matches("summary, .source-root-row, #source-file-search-toggle")) project.close()
+          target.click()
+        }
       }
     }
     schedule()
@@ -331,7 +322,7 @@ export function wireIOSChrome(): void {
     const width = viewport?.width ?? window.innerWidth
     const height = viewport?.height ?? window.innerHeight
     const keyboard = root.dataset.keyboardOpen === "true" || height < window.innerHeight * 0.8
-    const dialogs = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")]
+    const dialogs = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].filter(dialog => dialog !== project)
     // The focused dialog follows the browser's top layer, including nested pickers.
     const modal = dialogs.length > 1
       ? document.elementFromPoint(width / 2, height / 2)?.closest<HTMLDialogElement>("dialog[open]")
@@ -344,11 +335,11 @@ export function wireIOSChrome(): void {
     const activeTab = !settings.hidden ? "settings" : mobilePortraitQuery.matches && root.dataset.mobilePage ? root.dataset.mobilePage
       : page === "source" || page === "animation" ? "edit"
       : tabItems.find(([id, , , desktop]) => id === page || desktop === page)?.[0] ?? (root.dataset.mobilePage || "home")
-    const tabs = tabItems.flatMap(([id, title, name]) => {
+    const tabs = tabItems.flatMap(([id, title]) => {
       const target = route(id)
       if (!target || target.hidden) return []
       return [{
-        id, title, label: title, icon: icon(name, true),
+        id, title, label: title,
         enabled: !buttonDisabled(target),
         selected: id === activeTab,
         primary: false, busy: false,
@@ -356,8 +347,8 @@ export function wireIOSChrome(): void {
     })
     const nextProjectActions = new Map<string, HTMLElement>()
     const nextMoreActions = new Map<string, HTMLElement>()
-    const nativeMore = !modal && more?.open && moreMenu && mobilePortraitQuery.matches
-      && root.hasAttribute("data-ios-native-chrome") ? moreContent(moreMenu, nextMoreActions) : undefined
+    const nextCommands = new Map<string, HTMLElement>()
+    const editor = editorContent(nextCommands, nextMoreActions)
     const nextActions = new Map<string, HTMLElement>()
     let visible: ChromeAction[] = []
     const layout = new Set<Element>([root, document.body])
@@ -389,6 +380,7 @@ export function wireIOSChrome(): void {
     const incompleteGroups = new Set<string>()
     if (!projectOpen) for (const element of controls) {
       const group = element.dataset.iosGlassGroup
+      if (group === "history" || group === "project") continue
       // Measure grouped actions after the iOS toolbar layout is active.
       if (group && (!mobilePortraitQuery.matches || !root.hasAttribute("data-ios-native-chrome"))) continue
       if (!element.getClientRects().length || getComputedStyle(element).visibility !== "visible") continue
@@ -429,21 +421,16 @@ export function wireIOSChrome(): void {
       watchedLayout = layout
     }
     const snapshot = {
-      tabs, showTabs: (!modal || projectOpen) && !keyboard, dark: root.dataset.appTheme === "dark", width, height,
+      tabs, showTabs: !modal && (!keyboard || projectOpen), dark: root.dataset.appTheme === "dark", width, height,
       actions: visible, project: projectOpen ? projectContent(nextProjectActions) : undefined,
-      more: nativeMore, otherModal: Boolean(modal && !projectOpen), reduceMotion: root.dataset.reducedMotion === "true",
+      editor, otherModal: Boolean(modal && !projectOpen), reduceMotion: root.dataset.reducedMotion === "true",
     }
-        // Keep native controls mounted while the project popover is open.
-    if (projectOpen) {
-      for (const [id, element] of actions) {
-        if (element.isConnected) nextActions.set(id, element)
-      }
-    } else if (nativeMore && moreTrigger instanceof HTMLElement && activeElements.has(moreTrigger)) {
-      const id = ids.get(moreTrigger)
-      if (id) nextActions.set(id, moreTrigger)
+    if (projectOpen) for (const [id, element] of actions) {
+      if (element.isConnected) nextActions.set(id, element)
     }
     const signature = JSON.stringify([snapshot, icons.size])
     if (signature === previous) {
+      commands = nextCommands
       projectActions = nextProjectActions
       moreActions = nextMoreActions
       syncActionElements(nextActions)
@@ -469,6 +456,7 @@ export function wireIOSChrome(): void {
       if (!projectOpen) {
         nativeClips = new Map(visible.map(action => [action.item.id, action.clip]))
       }
+      commands = nextCommands
       projectActions = nextProjectActions
       moreActions = nextMoreActions
       if (!root.hasAttribute("data-ios-native-chrome")) {
@@ -476,7 +464,11 @@ export function wireIOSChrome(): void {
         schedule()
       }
       root.toggleAttribute("data-ios-native-project", projectOpen)
-      root.toggleAttribute("data-ios-native-more", Boolean(nativeMore))
+      if (projectOpen && project.matches(":modal")) {
+        project.close()
+        project.show()
+      }
+      syncEditorHeader(Boolean(editor))
       syncActionElements(nextActions)
     } catch {
       restoreWeb()
@@ -499,8 +491,14 @@ export function wireIOSChrome(): void {
     nativeClips.clear()
     syncActionElements(new Map())
     root.removeAttribute("data-ios-native-project")
-    root.removeAttribute("data-ios-native-more")
+    commands.clear()
+    syncEditorHeader(false)
+    root.style.removeProperty("--ios-navigation-height")
     root.removeAttribute("data-ios-native-chrome")
+    if (project.open && !project.matches(":modal")) {
+      project.close()
+      project.showModal()
+    }
     // Independent of the Tauri command that just failed (or of Rust during pagehide).
     const host = window as Window & { webkit?: { messageHandlers?: { keyskinDismissChrome?: { postMessage(value: object): void } } } }
     host.webkit?.messageHandlers?.keyskinDismissChrome?.postMessage({ session, sequence })

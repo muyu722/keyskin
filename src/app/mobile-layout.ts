@@ -287,7 +287,10 @@ export function setMobilePane(pane: "canvas" | "layout" | "inspector"): void {
     sidebarPane.inert = false
     if (!mobileProjectDialog.open) {
       mobileProjectDialog.append(sidebarPane)
-      mobileProjectDialog.showModal()
+      if (document.documentElement.hasAttribute("data-ios-native-chrome")) {
+        document.documentElement.setAttribute("data-ios-native-project", "")
+        mobileProjectDialog.show()
+      } else mobileProjectDialog.showModal()
       mobileProjectToggle.setAttribute("aria-expanded", "true")
     }
     return

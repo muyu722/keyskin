@@ -83,7 +83,7 @@
 .source #mobile-inspector-groups {
   flex: none;
   display: grid;
-  gap: 10px;
+  gap: var(--space-sm);
   width: 100%;
   padding-top: var(--space-sm);
   position: relative;

@@ -840,7 +840,7 @@ body {
         overflow-y: auto;
         gap: 6px;
         padding: 12px;
-        border-radius: 16px;
+        border-radius: var(--radius-xl);
     }
 
     .ui-sound-waveform {
@@ -854,7 +854,7 @@ body {
 
     .ui-sound-actions > .ui-button {
         white-space: nowrap;
-        font-size: 13px;
+        font-size: var(--font-size-md);
     }
 }
 
@@ -1528,6 +1528,7 @@ body {
 }
 :root[data-ios-native-chrome] .ui-mobile-navigation:not([hidden]) { visibility: hidden; }
 /* Keep DOM geometry and hit testing for forwarding and occlusion checks. */
+:root[data-ios-native-project] .ui-mobile-sidebar { pointer-events: none; }
 :root :is([data-ios-native-action], [data-ios-native-decoration]) { opacity: 0; filter: opacity(0); }
 :where(:root[data-ios-native-project]) .ui-mobile-sidebar { background: transparent; box-shadow: none; }
 :where(:root[data-ios-native-project]) .ui-mobile-sidebar > * { visibility: hidden; }

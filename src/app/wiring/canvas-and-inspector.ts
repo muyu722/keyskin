@@ -1,3 +1,4 @@
+import { syncMobileMenu } from "../mobile-menu"
 import { installClientLogging } from "../../client-log.ts"
 import { installSafeAreaLock } from "../../safe-area.ts"
 import { isTauri, scrollbarIdleTimers, source, schedulePointerCoordinates, syncMobileShareLabel, syncUndoButtons, mobilePortraitQuery, preview, toolbarPreview, keyboardFields } from "../canvas-interaction"
@@ -6,7 +7,7 @@ import { wheelZoomFactor } from "../../wheel-zoom.ts"
 import { isMixedKeyGeometry, keyEventElement, nudgeMixedKeyGeometry, selectParentObject } from "../key-editing"
 import { closeLayoutOverview, fitLayoutOverview, fitLiveKeyboard, openLayoutOverview, panLayoutOverview, stepLayout, zoomLayoutOverview } from "../layout-overview"
 import { renderSourceValueThumbnail, updateSourceFindVisibility, syncInspectorSourceToggle, toggleInspectorSource, updateSourceHighlight } from "../source-panel"
-import { settingsWorkspace, sidebarProjectName, documentName, aiDesignThinking, aiDesignIntensity, aiDesignScope, aiDesignModel, canvasWrap, deviceShell, toolbarStrip, previewCanvas, toolbarCanvas, editorCrosshair, previewCoordinates, previewCoordinateX, previewCoordinateY, mobileUndoButton, undoButton, mobileRedoButton, redoButton, quickInspector, mobileInspectorGroups, bdaInspectorStateButtons, bdaConfigFieldsGroup, files, previewZoomOut, previewZoomFit, previewZoomIn, layoutOverview, layoutOverviewToggle, toolbarMenus, previewPanelViewport, candidateArea, candidateInputText, styleDetailImageButtons, workspaceImage, sourceStyleProxy, toolbarFields, keyFields, sourceUploadButton, sourceUploadInput, sourceDownloadButton, sourceCopyButton, mobilePreviewDevice, mobilePreviewState, mobilePreviewOverview, mobilePreviewOrientation, mobilePreviewTheme, device, deviceControl, skinState, skinStateControl, orientation, theme, mode } from "../dom"
+import { settingsWorkspace, sidebarProjectName, documentName, aiDesignThinking, aiDesignIntensity, aiDesignScope, aiDesignModel, canvasWrap, deviceShell, toolbarStrip, previewCanvas, toolbarCanvas, editorCrosshair, previewCoordinates, previewCoordinateX, previewCoordinateY, mobileUndoButton, undoButton, mobileRedoButton, redoButton, quickInspector, mobileInspectorGroups, bdaInspectorStateButtons, bdaConfigFieldsGroup, files, previewZoomOut, previewZoomFit, previewZoomIn, layoutOverview, layoutOverviewToggle, toolbarMenus, previewPanelViewport, candidateArea, candidateInputText, styleDetailImageButtons, workspaceImage, sourceStyleProxy, toolbarFields, keyFields, sourceUploadButton, sourceUploadInput, sourceDownloadButton, sourceCopyButton, mobilePreviewDevice, mobilePreviewState, mobilePreviewOverview, mobilePreviewOrientation, mobilePreviewTheme, device, deviceControl, skinState, skinStateControl, orientation, theme } from "../dom"
 import { appState } from "../state"
 import { hydrateIcons } from "../../icons"
 import { hydrateShortcuts } from "../../dom-element"
@@ -30,7 +31,7 @@ import { wireWindowControls } from "../window-controls"
 import { initDisclosureReveal, initSegmentSlide } from "../../motion"
 import { syncMobileKeyPreview } from "../mobile-key-preview"
 import { wireMobileInspector } from "../mobile-inspector"
-import { mobileKeyPreview, mobileAppMore, mobileMoreActions, mobileModeLabel, mobileSkinThemeLabel, mobileFilesClose, animationObjectHeading } from "../dom"
+import { mobileKeyPreview, mobileAppMore, mobileMoreActions, mobileFilesClose, animationObjectHeading } from "../dom"
 
 /** 启动环境、全局指针、画布预览、检查器与缩放。只在启动时由 main.ts 按顺序调用一次。 */
 import { wireAnimationDrop } from "../animation-drop"
@@ -229,24 +230,6 @@ export function wireCanvasAndInspector(): void {
       mobileAppMore.querySelector<HTMLElement>("summary")!.focus()
     }
   })
-  const syncMobileMenu = () => {
-    for (const button of mobileMoreActions) {
-      const target = document.getElementById(button.dataset.mobileAction!)
-      button.disabled = !appState.archive || target instanceof HTMLButtonElement && target.disabled
-      if (button.dataset.mobileAction === "canvas-gestures") {
-        button.setAttribute("aria-checked", String(!appState.previewPanLocked))
-        button.querySelector("small")!.textContent = appState.previewPanLocked ? "关闭" : "开启"
-        button.disabled ||= deviceShell.hidden || Boolean(appState.layoutOverview)
-      }
-      if (button.dataset.mobileAction === "preview-zoom-fit") button.disabled ||= deviceShell.hidden
-      if (button.dataset.mobileAction === "toggle-guides") {
-        button.setAttribute("aria-pressed", String(appState.guidesVisible))
-        button.querySelector<HTMLInputElement>("input")!.checked = appState.guidesVisible
-      }
-    }
-    mobileModeLabel.textContent = mode.value === "edit" ? "编辑模式" : "交互预览"
-    mobileSkinThemeLabel.textContent = theme.value === "dark" ? "深色" : "浅色"
-  }
   mobileAppMore.querySelector("summary")!.addEventListener("click", syncMobileMenu)
   mobileAppMore.addEventListener("toggle", syncMobileMenu)
   for (const button of mobileMoreActions) button.addEventListener("click", () => {
