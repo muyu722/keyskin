@@ -1,5 +1,4 @@
-import { fileURLToPath } from "node:url"
-import { dismissStartupDisclaimer, openEditorTemplate } from "../tests/helpers/open-editor-template.mjs"
+import { openEditorTemplate } from "../tests/helpers/open-editor-template.mjs"
 // OS picker filtering still needs a device; verify the options and browser import flow here.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -9,7 +8,7 @@ import { bdsFixture } from '../tests/helpers/baidu-fixture.mjs'
 import { SkinArchive } from '../src/skin.ts'
 import { ssfFixture } from '../tests/helpers/ssf-fixture.mjs'
 
-const server = await createServer({ root: fileURLToPath(new URL("..", import.meta.url)), logLevel: 'error', server: { hmr: false, host: '127.0.0.1', port: 41932, strictPort: false } })
+const server = await createServer({ root: new URL('..', import.meta.url).pathname, logLevel: 'error', server: { hmr: false, host: '127.0.0.1', port: 41932, strictPort: false } })
 await server.listen()
 let browser
 try {
@@ -32,7 +31,6 @@ try {
         }
       })
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`)
-      await dismissStartupDisclaimer(page)
       await page.waitForSelector('.template-card', { state: 'attached' })
       const input = page.locator('#browser-open')
       const accept = { Android: 'application/*', iPhone: null, desktop: '.bdi,.bds,.bda,.ssf,.mssf,.sxi' }

@@ -81,7 +81,6 @@ test('an expired browser activation opens the save picker inside the next tap', 
   const events = []
   const context = run(declarations('writeToChosenFile'), {
     Uint8Array, DOMException,
-    isIOSTauri: () => false,
     isTauri: () => false, isAndroidWeb: () => false, isIOSWeb: () => false,
     navigator: { userActivation: { isActive: false } },
     window: { showSaveFilePicker: async () => {

@@ -11,7 +11,7 @@ import { appState } from "../state"
 import { isEditing, commitBatch, prepareDocumentReplacement, undo, redo, commitBytes, updateDirty, commitText } from "../edit-history"
 import { wireSourceFileSearch, sourceTargetFolder, sourceCopyPath, refreshAfterSourceMutation, setSourceTransfer, sourceSelections, sourcePaths, setSidebarView, revealSourceFile } from "../source-files"
 import { type Change } from "../../history.ts"
-import { preview, source, scheduleSelectionInspectorSync, isTauri, settingsNavItems, isAndroidTauri, isIOSTauri, isAndroidWeb, isIOSWeb, LAST_SOURCE_WORKSPACE_KEY, currentDeviceValue } from "../canvas-interaction"
+import { preview, source, scheduleSelectionInspectorSync, isTauri, settingsNavItems, isAndroidTauri, isAndroidWeb, isIOSWeb, LAST_SOURCE_WORKSPACE_KEY, currentDeviceValue } from "../canvas-interaction"
 import { startNewDocument, wireNewProjectChooser } from "../new-document"
 import { runFileOperation, readBrowserSkinFile, showImage, showStatus, showError } from "../file-operations"
 import { openNative, saveArchive, currentExportFormat, shareArchiveToMobile, writeToChosenFile, isSupportedSkinPath, loadDroppedFile, openSkinBytes, UNSUPPORTED_SKIN_MESSAGE } from "../archive-io"
@@ -20,7 +20,7 @@ import { dismissLayoutOverview } from "../layout-overview"
 import { refreshUpdateStatus, settingsController, showSettingsPage, focusSettingsTitle, nativeSettings, savedDefaultDevice, applyCanvasBackground, initialCanvasBackground, applyEditorCrosshairSetting, applyAppTheme, systemTheme, savedSourceFontSize, applySourceFontSize, saveSourceFontSize, initializeWindowMaterial, handleWindowMaterialError, applyWindowMaterialWithRetry, currentWindowMaterialOpacity, applyWindowMaterialOpacity, startWindowsWindowDrag, restoreWindowMaterialAfterDrag, applySourceEditorFeatures, setCanvasDropState } from "../preferences"
 import { clientLogZip, clientLog } from "../../client-log.ts"
 import { applyAiDesignDraft, discardAiDesignDraft, toggleAiDraftComparison } from "../ai-panel"
-import { activateSourceWorkspace, chooseAndroidSourceDirectory, chooseIOSSourceDirectory, applySourceDirectory, markIOSSourceDirectoryUnavailable, resetSourceDirectoryChoice } from "../source-workspace"
+import { activateSourceWorkspace, chooseAndroidSourceDirectory, applySourceDirectory } from "../source-workspace"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { canvasDeviceValue, type CanvasBackground } from "../../canvas-background.ts"
@@ -303,7 +303,6 @@ export function wireFilesAndSettings(): void {
       localStorage.removeItem(LAST_SOURCE_WORKSPACE_KEY)
       appState.sourceWorkspacePendingArchive = undefined
       await activateSourceWorkspace("", "")
-      if (isIOSTauri()) await invoke("suspend_ios_source_directory").catch(error => showError(error, "停止源码文件夹访问"))
       sourceDirectory.disabled = true
       chooseSourceDirectory.disabled = true
       resetSourceDirectory.disabled = true
@@ -314,33 +313,13 @@ export function wireFilesAndSettings(): void {
       sourceDirectoryStatus.textContent = "已关闭 · 不会写入源码文件"
       return
     }
-    if (isAndroidTauri() || isIOSTauri()) {
-      let granted = false
-      let unavailable = ""
-      if (isAndroidTauri()) granted = await chooseAndroidSourceDirectory()
-      else {
-        const configured = localStorage.getItem("source-directory")
-        if (configured) {
-          try {
-            const restored = await invoke<string>("restore_ios_source_directory")
-            if (restored) granted = await applySourceDirectory(restored)
-            else {
-              unavailable = "文件夹授权已失效 · 请重新选择"
-              markIOSSourceDirectoryUnavailable(unavailable)
-            }
-          } catch (error) {
-            unavailable = "文件夹授权已失效 · 请重新选择"
-            markIOSSourceDirectoryUnavailable(unavailable)
-            showError(error, "恢复源码文件夹")
-          }
-        } else granted = await chooseIOSSourceDirectory()
-      }
+    if (isAndroidTauri()) {
+      const granted = await chooseAndroidSourceDirectory()
       sourceDirectoryEnabled.checked = granted
       sourceDirectory.disabled = !granted
       chooseSourceDirectory.disabled = !granted
-      resetSourceDirectory.disabled = !granted
       if (granted) localStorage.setItem("source-directory-enabled", "true")
-      else sourceDirectoryStatus.textContent = unavailable || "未授权 · 不会写入源码文件"
+      else sourceDirectoryStatus.textContent = "未授权 · 不会写入源码文件"
       return
     }
     localStorage.setItem("source-directory-enabled", "true")
@@ -349,11 +328,9 @@ export function wireFilesAndSettings(): void {
     resetSourceDirectory.disabled = false
     await applySourceDirectory(localStorage.getItem("source-directory"))
   })())
-  sourceDirectory.addEventListener("change", () => {
-    if (!isIOSTauri()) void applySourceDirectory(sourceDirectory.value)
-  })
+  sourceDirectory.addEventListener("change", () => void applySourceDirectory(sourceDirectory.value))
   sourceDirectory.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || isIOSTauri()) return
+    if (event.key !== "Enter") return
     event.preventDefault()
     void applySourceDirectory(sourceDirectory.value)
   })
@@ -362,23 +339,15 @@ export function wireFilesAndSettings(): void {
       await chooseAndroidSourceDirectory()
       return
     }
-    if (isIOSTauri()) {
-      await chooseIOSSourceDirectory()
-      return
-    }
-    try {
-      const path = await open({
-        multiple: false,
-        directory: true,
-        title: "选择皮肤源码保存目录",
-        defaultPath: sourceDirectory.value || undefined,
-      })
-      if (typeof path === "string") await applySourceDirectory(path)
-    } catch (error) {
-      if (!String(error).toLowerCase().includes("cancel")) showError(error, "选择源码目录")
-    }
+    const path = await open({
+      multiple: false,
+      directory: true,
+      title: "选择皮肤源码保存目录",
+      defaultPath: sourceDirectory.value || undefined,
+    })
+    if (typeof path === "string") await applySourceDirectory(path)
   })())
-  resetSourceDirectory.addEventListener("click", () => void resetSourceDirectoryChoice().catch(error => showError(error, "恢复源码目录")))
+  resetSourceDirectory.addEventListener("click", () => void applySourceDirectory(null))
   for (const button of sidebarViewButtons) {
     button.addEventListener("click", () => setSidebarView(button.dataset.sidebarView === "source" ? "source" : "overview"))
   }

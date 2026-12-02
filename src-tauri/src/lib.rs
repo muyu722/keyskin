@@ -504,7 +504,7 @@ fn prune_source_workspaces(root: &Path, current: &Path, limit: usize) -> Result<
 }
 
 #[tauri::command]
-async fn prepare_source_directory(app: tauri::AppHandle, path: Option<String>) -> Result<String, String> {
+fn prepare_source_directory(app: tauri::AppHandle, path: Option<String>) -> Result<String, String> {
     #[cfg(target_os = "android")]
     if let Some(uri) = path
         .as_deref()
@@ -512,10 +512,7 @@ async fn prepare_source_directory(app: tauri::AppHandle, path: Option<String>) -
     {
         return Ok(uri.to_string());
     }
-    let worker_app = app.clone();
-    let directory = tauri::async_runtime::spawn_blocking(move || source_root(&worker_app, path))
-        .await
-        .map_err(|error| error.to_string())??;
+    let directory = source_root(&app, path)?;
     app.fs_scope()
         .allow_directory(&directory, true)
         .map_err(|error| error.to_string())?;
@@ -756,61 +753,6 @@ fn observe_window_insets(
     #[cfg(not(target_os = "android"))]
     {
         let _ = (app, handler);
-        Ok(())
-    }
-}
-
-#[tauri::command]
-async fn export_ios_file(app: tauri::AppHandle, name: String, data: String) -> Result<String, String> {
-    #[cfg(target_os = "ios")]
-    return tauri_plugin_native_share::export_ios_file(&app, name, data).await;
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = (app, name, data);
-        Err("Apple file export is only available on iOS".into())
-    }
-}
-
-#[tauri::command]
-async fn pick_ios_source_directory(app: tauri::AppHandle) -> Result<String, String> {
-    #[cfg(target_os = "ios")]
-    return tauri_plugin_native_share::pick_ios_source_directory(&app).await;
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = app;
-        Err("Apple folder selection is only available on iOS".into())
-    }
-}
-
-#[tauri::command]
-async fn restore_ios_source_directory(app: tauri::AppHandle) -> Result<String, String> {
-    #[cfg(target_os = "ios")]
-    return tauri_plugin_native_share::restore_ios_source_directory(&app).await;
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = app;
-        Ok(String::new())
-    }
-}
-
-#[tauri::command]
-async fn suspend_ios_source_directory(app: tauri::AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    return tauri_plugin_native_share::suspend_ios_source_directory(&app).await;
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = app;
-        Ok(())
-    }
-}
-
-#[tauri::command]
-async fn clear_ios_source_directory(app: tauri::AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    return tauri_plugin_native_share::clear_ios_source_directory(&app).await;
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = app;
         Ok(())
     }
 }
@@ -2510,11 +2452,6 @@ pub fn run() {
         read_source_changes,
         path_is_directory,
         observe_window_insets,
-        export_ios_file,
-        pick_ios_source_directory,
-        restore_ios_source_directory,
-        suspend_ios_source_directory,
-        clear_ios_source_directory,
         pick_source_directory,
         pick_skin_file,
         start_source_observer,
@@ -2563,11 +2500,6 @@ pub fn run() {
         read_source_changes,
         path_is_directory,
         observe_window_insets,
-        export_ios_file,
-        pick_ios_source_directory,
-        restore_ios_source_directory,
-        suspend_ios_source_directory,
-        clear_ios_source_directory,
         pick_source_directory,
         pick_skin_file,
         start_source_observer,

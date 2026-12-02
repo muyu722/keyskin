@@ -82,57 +82,6 @@ pub async fn sync_ios_chrome<R: Runtime>(
         .map_err(|error| error.to_string())
 }
 
-#[cfg(target_os = "ios")]
-pub async fn export_ios_file<R: Runtime>(
-    app: &AppHandle<R>,
-    name: String,
-    data: String,
-) -> Result<String, String> {
-    app.state::<KeySkinChrome<R>>()
-        .0
-        .run_mobile_plugin_async("exportFile", serde_json::json!({ "name": name, "data": data }))
-        .await
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(target_os = "ios")]
-pub async fn pick_ios_source_directory<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
-    app.state::<KeySkinChrome<R>>()
-        .0
-        .run_mobile_plugin_async("pickSourceDirectory", ())
-        .await
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(target_os = "ios")]
-pub async fn restore_ios_source_directory<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<String, String> {
-    app.state::<KeySkinChrome<R>>()
-        .0
-        .run_mobile_plugin_async("restoreSourceDirectory", ())
-        .await
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(target_os = "ios")]
-pub async fn suspend_ios_source_directory<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    app.state::<KeySkinChrome<R>>()
-        .0
-        .run_mobile_plugin_async("suspendSourceDirectory", ())
-        .await
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(target_os = "ios")]
-pub async fn clear_ios_source_directory<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    app.state::<KeySkinChrome<R>>()
-        .0
-        .run_mobile_plugin_async("clearSourceDirectory", ())
-        .await
-        .map_err(|error| error.to_string())
-}
-
 #[cfg(target_os = "android")]
 pub fn share_file<R: Runtime>(
     app: &AppHandle<R>,

@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url"
 import { dismissStartupDisclaimer } from "../tests/helpers/open-editor-template.mjs"
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
@@ -10,7 +9,7 @@ const files = unzipSync(ssfFixture())
 files['phoneTheme.ini'] = strToU8('[General]\nskin_name=源码中修改的名称\n')
 files['default/二进制.wav'] = Uint8Array.from({ length: 256 }, (_, i) => i)
 const payload = Object.entries(files).map(([path, bytes]) => ({ path, data: Buffer.from(bytes).toString('base64') }))
-const server = await createServer({ root: fileURLToPath(new URL("..", import.meta.url)), logLevel: 'error', server: { host: '127.0.0.1', port: 41877, strictPort: false } })
+const server = await createServer({ root: new URL('..', import.meta.url).pathname, logLevel: 'error', server: { host: '127.0.0.1', port: 41877, strictPort: false } })
 await server.listen()
 const browser = await chromium.launch()
 try {

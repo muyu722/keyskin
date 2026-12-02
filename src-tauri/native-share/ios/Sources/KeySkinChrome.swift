@@ -133,8 +133,6 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIAd
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tabController.traitOverrides.horizontalSizeClass = .compact
         tabController.delegate = self
-        tabController.tabBar.tintColor = .systemBlue
-        tabController.tabBar.unselectedItemTintColor = .secondaryLabel
         for child in [tabController, navigation] as [UIViewController] {
             parent.addChild(child)
             child.view.frame = overlay.bounds
@@ -385,8 +383,6 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIAd
 private final class KeySkinChromePlugin: Plugin {
     private weak var webview: WKWebView?
     private var chrome: AnyObject?
-    private let sourceDirectoryAccess = SourceDirectoryAccess()
-    private let fileExportAccess = FileExportAccess()
     private var dismissedThrough: [String: Int] = [:]
     private var lastApplied: (session: String, sequence: Int)?
 
@@ -402,39 +398,6 @@ private final class KeySkinChromePlugin: Plugin {
             }
             self.webview = webview
         }
-    }
-
-    @objc func exportFile(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(FileExportArgs.self)
-        DispatchQueue.main.async {
-            guard let presenter = self.manager.viewController else {
-                invoke.reject("文件保存窗口不可用")
-                return
-            }
-            self.fileExportAccess.exportFile(invoke, args: args, presenter: presenter)
-        }
-    }
-
-    @objc func pickSourceDirectory(_ invoke: Invoke) throws {
-        DispatchQueue.main.async {
-            guard let presenter = self.manager.viewController else {
-                invoke.reject("文件夹选择器不可用")
-                return
-            }
-            self.sourceDirectoryAccess.choose(invoke, presenter: presenter)
-        }
-    }
-
-    @objc func restoreSourceDirectory(_ invoke: Invoke) throws {
-        DispatchQueue.main.async { self.sourceDirectoryAccess.restore(invoke) }
-    }
-
-    @objc func suspendSourceDirectory(_ invoke: Invoke) throws {
-        DispatchQueue.main.async { self.sourceDirectoryAccess.suspend(invoke) }
-    }
-
-    @objc func clearSourceDirectory(_ invoke: Invoke) throws {
-        DispatchQueue.main.async { self.sourceDirectoryAccess.clear(invoke) }
     }
 
     @objc func syncChrome(_ invoke: Invoke) throws {
