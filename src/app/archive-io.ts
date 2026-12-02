@@ -1,10 +1,10 @@
 import { aiSessions, aiNewSession } from "./dom"
 import { clientLog, flushClientLogs } from "../client-log.ts"
 import { showSkinLoadProgress, showFileOperationProgress, showFileOperationResult, showFileOperationCompatibility, waitForInterfacePaint, updateFileOperationProgress, showStatus, showError, runFileOperation, readNativeSkinFile, readBrowserSkinFile, composeAtlasPng, conversionProgress, percentProgress, waitForTap } from "./file-operations"
-import { flushSourceAutosave, activateSourceWorkspace, sourceFilesPayload, decodeBase64Archive, sourceArchiveFromFiles } from "./source-workspace"
+import { flushSourceAutosave, activateSourceWorkspace, sourceFilesPayload, encodeBase64, decodeBase64Archive, sourceArchiveFromFiles } from "./source-workspace"
 import { ask } from "./ask.ts"
 import { appState } from "./state"
-import { releaseKeySound, keySoundBuffers, sourceDirectoryEnabledBySettings, isTauri, isAndroidTauri, exportTargets, pendingSourcePaths, LAST_SOURCE_WORKSPACE_KEY, isIOSWeb, isAndroidWeb, syncMobileShareLabel, mobilePortraitQuery } from "./canvas-interaction"
+import { releaseKeySound, keySoundBuffers, sourceDirectoryEnabledBySettings, isTauri, isAndroidTauri, isIOSTauri, exportTargets, pendingSourcePaths, LAST_SOURCE_WORKSPACE_KEY, isIOS, isIOSWeb, isAndroidWeb, syncMobileShareLabel, mobilePortraitQuery } from "./canvas-interaction"
 import { SkinArchive } from "../skin.ts"
 import { prefixedSourcePath } from "../source-tree.ts"
 import { exportFormatFromPath, exportName, skinFileName, summarizeWarnings, type ExportFormat } from "../export.ts"
@@ -176,7 +176,7 @@ export async function loadArchive(
     durationMs: Math.round(performance.now() - started),
   })
 }
-function startSourceWorkspace(archive: SkinArchive, path: string, name: string): void {
+function startSourceWorkspace(archive: SkinArchive, path: string, name: string, rememberRecent = true): void {
   if (!isTauri() || !sourceDirectoryEnabledBySettings()) return
   const directory = localStorage.getItem("source-directory") || null
   if (isAndroidTauri() && !directory) return
@@ -197,7 +197,7 @@ function startSourceWorkspace(archive: SkinArchive, path: string, name: string):
       workspace = await create(null)
       showStatus("自定义源码目录不可用，本次已保存到内置目录")
     }
-    recordRecentFile(path, documentName.textContent, workspace)
+    if (rememberRecent) recordRecentFile(path, documentName.textContent, workspace)
     if (!stillPending()) return
     const pendingPaths = [...pendingSourcePaths]
     await activateSourceWorkspace(workspace)
@@ -220,11 +220,19 @@ export async function openNative(): Promise<boolean> {
   const path = isAndroidTauri() ? await pickAndroidSkinFile() : await open({
     multiple: false,
     filters: [{ name: "输入法皮肤", extensions: ["bdi", "bds", "bda", "ssf", "mssf", "sxi"] }],
+    ...(isIOSTauri() ? { pickerMode: "document" as const, fileAccessMode: "copy" as const } : {}),
   })
   if (typeof path !== "string") return false
   if (!(await prepareDocumentReplacement("open"))) return false
-  await loadNativePath(path)
+  if (isIOSTauri()) await openIOSCopy(path)
+  else await loadNativePath(path)
   return true
+}
+
+async function openIOSCopy(path: string): Promise<void> {
+  const name = nativeFileName(path) || "未命名皮肤"
+  await loadArchive(await readFile(path), "", true, "", name)
+  showStatus("已导入皮肤副本 · 保存时请在“文件”App 中选择位置")
 }
 /** 安卓选文件并持久授予读写权限，保存才能写回；取消时返回 undefined。 */
 async function pickAndroidSkinFile(initialUri?: string): Promise<string | undefined> {
@@ -321,6 +329,10 @@ export async function loadDroppedFile(file: File): Promise<boolean> {
 export async function loadDroppedPath(path: string): Promise<boolean> {
   if (!isSupportedSkinPath(path)) return false
   if (!(await prepareDocumentReplacement("open"))) return false
+  if (isIOSTauri()) {
+    await openIOSCopy(path)
+    return true
+  }
   return loadNativePath(path)
 }
 
@@ -335,7 +347,7 @@ export function currentExportFormat(): ExportFormat {
 
 export function mobileShareFormat(): ExportFormat {
   if (appState.archive?.format === "bda" || appState.archive?.format === "ssf" || appState.archive?.format === "sxi") return appState.archive.format
-  if (isIOSWeb()) return "bdi"
+  if (isIOS()) return "bdi"
   if (isAndroidTauri() || isAndroidWeb()) return "bds"
   return currentExportFormat()
 }
@@ -505,7 +517,7 @@ async function saveNative(saveAs: boolean, format: ExportFormat, suggestedName: 
   const exported = await exportForSave(format)
   if (!exported) return false
   let path = appState.currentPath
-  if (saveAs || !path || (!path.startsWith("content://") && exportFormatFromPath(path) !== format)) {
+  if (saveAs || isIOSTauri() || !path || (!path.startsWith("content://") && exportFormatFromPath(path) !== format)) {
     const written = await writeToChosenFile(suggestedName, exported.bytes, exportTargetLabel(format))
     if (!written) return false
     path = written
@@ -536,8 +548,8 @@ async function saveNative(saveAs: boolean, format: ExportFormat, suggestedName: 
     documentName.textContent = documentNameForPath(path, exported.archive)
     if (firstSave || changedPath) {
       if (changedPath && !firstSave) await activateSourceWorkspace("")
-      recordRecentFile(path, documentName.textContent, appState.sourceWorkspacePath, appState.currentTemplateId)
-      if (!appState.sourceWorkspacePath) startSourceWorkspace(exported.archive, path, documentName.textContent)
+      if (!isIOSTauri()) recordRecentFile(path, documentName.textContent, appState.sourceWorkspacePath, appState.currentTemplateId)
+      if (!appState.sourceWorkspacePath) startSourceWorkspace(exported.archive, path, documentName.textContent, !isIOSTauri())
     }
     appState.currentTemplateId = ""
     updateDirty()
@@ -570,6 +582,13 @@ export async function writeToChosenFile(
   description = "文件",
 ): Promise<string | undefined> {
   const extension = filename.match(/\.([^.\\/]+)$/)?.[1]
+  if (isIOSTauri()) {
+    updateFileOperationProgress(90, "正在准备系统保存窗口…")
+    const path = await invoke<string>("export_ios_file", { name: filename, data: encodeBase64(bytes) })
+    if (!path) return
+    showFileOperationResult(`文件：${nativeFileName(path) || filename}\n保存位置：你在“文件”App 中选择的位置`)
+    return path
+  }
   if (isTauri()) {
     let path: string | null
     try {
@@ -708,7 +727,7 @@ export async function saveArchive(
 
 export async function shareArchiveToMobile(): Promise<boolean> {
   if (!appState.archive) return false
-  const ios = isIOSWeb()
+  const ios = isIOS()
   if (!isAndroidTauri()) {
     showFileOperationProgress()
     if (!navigator.share) {
@@ -721,7 +740,7 @@ export async function shareArchiveToMobile(): Promise<boolean> {
     throw new Error("当前格式不支持 iOS，请先打开 .bdi 或 iOS 版 .bda 皮肤")
   }
   const format = mobileShareFormat()
-  const exported = await exportArchive(format, format === "bda" ? (isIOSWeb() ? "ios" : "android") : undefined)
+  const exported = await exportArchive(format, format === "bda" ? (ios ? "ios" : "android") : undefined)
   if (!exported) return false
   const currentName = documentName.textContent?.trim() || "皮肤"
   const name = exportName(currentName, format)

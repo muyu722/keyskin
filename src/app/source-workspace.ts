@@ -1,6 +1,6 @@
 import { appState } from "./state"
 import { sourcePathLookup, type SourceWriteSnapshot, writePendingSourcePaths, consumeSourceWriteSnapshot } from "../source-tree.ts"
-import { sourceWriteSnapshots, pendingSourcePaths, pendingSourceWatchPaths, isAndroidTauri, isTauri, LAST_SOURCE_WORKSPACE_KEY, sourceDirectoryEnabledBySettings } from "./canvas-interaction"
+import { sourceWriteSnapshots, pendingSourcePaths, pendingSourceWatchPaths, isAndroidTauri, isIOSTauri, isTauri, LAST_SOURCE_WORKSPACE_KEY, sourceDirectoryEnabledBySettings } from "./canvas-interaction"
 import { SkinArchive } from "../skin.ts"
 import { type SourceFilePayload, type SourceChangePayload } from "./types"
 import { decodedBdaSource, applyDecodedBdaSource } from "../bda-source.ts"
@@ -15,8 +15,9 @@ import { selectFile } from "./navigation"
 import { refreshPreview } from "./preview-render"
 import { populateKeyInspector } from "./key-inspector"
 import { watch } from "@tauri-apps/plugin-fs"
-import { sourceDirectory, sourceDirectoryStatus, settingsStorageSection, sourceDirectoryEnabled, chooseSourceDirectory, resetSourceDirectory } from "./dom"
+import { sourceDirectory, sourceDirectoryStatus, settingsStorageSection, sourceDirectoryEnabled, chooseSourceDirectory, resetSourceDirectory, documentName } from "./dom"
 import { ask } from "./ask.ts"
+import { fileRetentionLimit } from "./recent-files"
 
 function sourcePathForWorkspace(path: string): string {
   return appState.sourceWorkspacePrefix && path.startsWith(appState.sourceWorkspacePrefix)
@@ -238,29 +239,73 @@ export async function activateSourceWorkspace(path: string, prefix = ""): Promis
 }
 
 function setSourceDirectoryState(path: string, custom: boolean, error = ""): void {
-  sourceDirectory.value = path
-  sourceDirectory.closest("label")?.setAttribute("data-invalid", String(Boolean(error)))
-  sourceDirectoryStatus.textContent = error || (custom ? "自定义目录" : "内置目录")
+  sourceDirectory.dataset.path = path
+  sourceDirectory.value = isIOSTauri() ? custom ? path.split(/[\\/]/).filter(Boolean).pop() ?? "Files 文件夹" : "App 内存储" : path
+  sourceDirectory.closest(".source-directory-setting")?.setAttribute("data-invalid", String(Boolean(error)))
+  sourceDirectoryStatus.textContent = error || (custom ? isIOSTauri() ? "“文件”App 中的文件夹" : "自定义目录" : "内置目录")
 }
 
-export async function applySourceDirectory(path: string | null): Promise<void> {
-  if (!isTauri()) return
+export function markIOSSourceDirectoryUnavailable(status = "未授权 · 不会写入源码文件"): void {
+  localStorage.removeItem("source-directory-enabled")
+  localStorage.removeItem("source-directory")
+  localStorage.removeItem(LAST_SOURCE_WORKSPACE_KEY)
+  appState.sourceWorkspacePendingArchive = undefined
+  sourceDirectoryEnabled.checked = false
+  sourceDirectory.disabled = true
+  chooseSourceDirectory.disabled = true
+  resetSourceDirectory.disabled = true
+  sourceDirectory.value = ""
+  delete sourceDirectory.dataset.path
+  sourceDirectory.closest(".source-directory-setting")?.setAttribute("data-invalid", String(status.includes("失效")))
+  sourceDirectoryStatus.textContent = status
+}
+
+async function restartIOSSourceWorkspace(directory: string): Promise<void> {
+  const archive = appState.archive
+  if (!archive || !appState.currentPath) return
+  appState.sourceWorkspacePendingArchive = archive
+  try {
+    const workspace = await invoke<string>("create_source_workspace", {
+      directory,
+      name: documentName.textContent?.trim() || "皮肤源码",
+      files: sourceFilesPayload(archive),
+      sourceLimit: fileRetentionLimit(),
+    })
+    if (appState.archive !== archive) return
+    const pendingPaths = [...pendingSourcePaths]
+    await activateSourceWorkspace(workspace)
+    pendingPaths.forEach(path => pendingSourcePaths.add(path))
+    await flushSourceAutosave()
+    showStatus("源码已迁移到新的“文件”文件夹")
+  } catch (error) {
+    showError(error, "迁移源码文件夹")
+  } finally {
+    if (appState.sourceWorkspacePendingArchive === archive) appState.sourceWorkspacePendingArchive = undefined
+  }
+}
+
+export async function applySourceDirectory(path: string | null): Promise<boolean> {
+  if (!isTauri()) return false
   const custom = Boolean(path?.trim())
   const previous = localStorage.getItem("source-directory")
   try {
     const resolved = await invoke<string>("prepare_source_directory", { path: custom ? path!.trim() : null })
+    const changed = custom && previous !== resolved
     if (custom) {
       localStorage.setItem("source-directory", resolved)
-      if (isAndroidTauri() && previous !== resolved) {
+      if ((isAndroidTauri() || isIOSTauri()) && changed) {
         localStorage.removeItem(LAST_SOURCE_WORKSPACE_KEY)
         await activateSourceWorkspace("", "")
       }
     }
     else localStorage.removeItem("source-directory")
     setSourceDirectoryState(resolved, custom)
+    if (isIOSTauri() && custom && (changed || !appState.sourceWorkspacePath)) await restartIOSSourceWorkspace(resolved)
+    return true
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
-    setSourceDirectoryState(path ?? sourceDirectory.value, custom, `目录不可用：${text}`)
+    setSourceDirectoryState(path ?? sourceDirectory.dataset.path ?? sourceDirectory.value, custom, `目录不可用：${text}`)
+    return false
   }
 }
 
@@ -270,7 +315,8 @@ export async function initializeSourceDirectory(): Promise<void> {
     return
   }
   const configured = localStorage.getItem("source-directory")
-  const enabled = sourceDirectoryEnabledBySettings() && (!isAndroidTauri() || Boolean(configured))
+  const scopedMobile = isAndroidTauri() || isIOSTauri()
+  const enabled = sourceDirectoryEnabledBySettings() && (!scopedMobile || Boolean(configured))
   sourceDirectoryEnabled.checked = enabled
   sourceDirectory.disabled = !enabled
   chooseSourceDirectory.disabled = !enabled
@@ -285,9 +331,29 @@ export async function initializeSourceDirectory(): Promise<void> {
       localStorage.removeItem(LAST_SOURCE_WORKSPACE_KEY)
       sourceDirectory.value = ""
     }
+  } else if (isIOSTauri()) {
+    sourceDirectory.readOnly = true
+    sourceDirectory.placeholder = "选择“文件”App 中的文件夹"
+    resetSourceDirectory.title = "清除文件夹授权"
+    resetSourceDirectory.setAttribute("aria-label", "清除皮肤源码文件夹授权")
   }
   if (!enabled) {
-    sourceDirectoryStatus.textContent = "已关闭 · 不会写入源码文件"
+    const unconfiguredMobile = scopedMobile && !(isIOSTauri() && configured)
+    sourceDirectoryStatus.textContent = unconfiguredMobile ? "未授权 · 不会写入源码文件" : "已关闭 · 不会写入源码文件"
+    return
+  }
+  if (isIOSTauri() && configured) {
+    try {
+      const restored = await invoke<string>("restore_ios_source_directory")
+      if (!restored) {
+        markIOSSourceDirectoryUnavailable("文件夹授权已失效 · 请重新选择")
+        return
+      }
+      await applySourceDirectory(restored)
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error)
+      markIOSSourceDirectoryUnavailable(`文件夹授权已失效：${text}`)
+    }
     return
   }
   await applySourceDirectory(configured)
@@ -301,10 +367,42 @@ export async function chooseAndroidSourceDirectory(): Promise<boolean> {
       actions: [{ value: "cancel", label: "取消" }, { value: "choose", label: "选择文件夹", variant: "primary" }],
     })
     if (choice !== "choose") return false
-    await applySourceDirectory(await invoke<string>("pick_source_directory"))
-    return true
+    return applySourceDirectory(await invoke<string>("pick_source_directory"))
   } catch (error) {
     if (!String(error).toLowerCase().includes("cancel")) showError(error, "选择源码目录")
+    return false
+  }
+}
+
+export async function resetSourceDirectoryChoice(): Promise<void> {
+  if (isIOSTauri()) {
+    appState.sourceWorkspacePendingArchive = undefined
+    await activateSourceWorkspace("", "")
+    try {
+      await invoke("clear_ios_source_directory")
+    } finally {
+      markIOSSourceDirectoryUnavailable()
+    }
+    return
+  }
+  await applySourceDirectory(null)
+}
+
+export async function chooseIOSSourceDirectory(): Promise<boolean> {
+  try {
+    const choice = await ask({
+      title: "选择皮肤源码文件夹",
+      detail: "键设会把皮肤源码保存到你在“文件”App 中授权的文件夹，并在下次打开时继续使用。",
+      actions: [{ value: "cancel", label: "取消" }, { value: "choose", label: "选择文件夹", variant: "primary" }],
+    })
+    if (choice !== "choose") return false
+    await flushSourceAutosave()
+    const path = await invoke<string>("pick_ios_source_directory")
+    const applied = await applySourceDirectory(path)
+    if (!applied) await invoke("clear_ios_source_directory").catch(() => {})
+    return applied
+  } catch (error) {
+    if (!String(error).toLowerCase().includes("cancel")) showError(error, "选择源码文件夹")
     return false
   }
 }

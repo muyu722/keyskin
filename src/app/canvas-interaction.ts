@@ -79,7 +79,7 @@ export const LAST_SOURCE_WORKSPACE_KEY = "last-source-workspace"
 
 export function sourceDirectoryEnabledBySettings(): boolean {
   const stored = localStorage.getItem("source-directory-enabled")
-  return isAndroidTauri() ? stored === "true" : stored !== "false"
+  return isAndroidTauri() || isIOSTauri() ? stored === "true" : stored !== "false"
 }
 
 export const pendingSourcePaths = new Set<string>()
@@ -654,9 +654,21 @@ export function isAndroidWeb(): boolean {
   return !isTauri() && /Android/i.test(navigator.userAgent)
 }
 
+function isIOSDevice(): boolean {
+  return /iPad|iPhone|iPod/i.test(navigator.userAgent)
+    || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1
+}
+
+export function isIOSTauri(): boolean {
+  return isTauri() && isIOSDevice()
+}
+
 export function isIOSWeb(): boolean {
-  return !isTauri() && (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
-    navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  return !isTauri() && isIOSDevice()
+}
+
+export function isIOS(): boolean {
+  return isIOSWeb() || isIOSTauri()
 }
 
 function mobileShareLabel(): string {

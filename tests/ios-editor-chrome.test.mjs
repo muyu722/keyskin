@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { declarations, run } from './helpers/app-source.mjs'
+
+test('native tab bar gives selected and unselected items distinct semantic colors', () => {
+  const source = readFileSync(new URL('../src-tauri/native-share/ios/Sources/KeySkinChrome.swift', import.meta.url), 'utf8')
+  assert.match(source, /tabController\.tabBar\.tintColor = \.systemBlue/)
+  assert.match(source, /tabController\.tabBar\.unselectedItemTintColor = \.secondaryLabel/)
+  assert.match(source, /snapshot\.tabs\.firstIndex\(where: \{ \$0\.selected \}\)/)
+})
 
 for (const native of [false, true]) {
   test(`project data host uses ${native ? 'nonmodal show for UIKit' : 'Web showModal for other platforms'}`, () => {

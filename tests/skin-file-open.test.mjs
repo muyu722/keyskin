@@ -10,32 +10,60 @@ import { skinContainer, ssfFixture } from './helpers/ssf-fixture.mjs'
 import { declarations, run } from './helpers/app-source.mjs'
 import { nativeFileName } from '../src/native-file-name.ts'
 
-for (const android of [true, false]) {
-  test(`native skin picker uses ${android ? 'the read-write Android document picker' : 'desktop extension filters'}`, async () => {
+for (const platform of ['android', 'ios', 'desktop']) {
+  test(`native skin picker uses the ${platform} file access policy`, async () => {
+    const android = platform === 'android'
+    const ios = platform === 'ios'
     const loaded = []
     const context = run(declarations('openNative'), {
       isAndroidTauri: () => android,
+      isIOSTauri: () => ios,
       prepareDocumentReplacement: async (intent) => { assert.equal(intent, 'open'); return true },
-      pickAndroidSkinFile: async () => android ? 'content://provider/document/42' : assert.fail('desktop must not use the Android picker'),
+      pickAndroidSkinFile: async () => android ? 'content://provider/document/42' : assert.fail('only Android uses its SAF picker'),
       open: async (options) => {
-        assert.ok(!android, 'Android must not use the read-only dialog picker')
+        assert.ok(!android, 'Android must not use the generic dialog picker')
         assert.equal(options.multiple, false)
         assert.deepEqual(Array.from(options.filters[0].extensions), ['bdi', 'bds', 'bda', 'ssf', 'mssf', 'sxi'])
-        return '/皮肤.ssf'
+        assert.equal(options.pickerMode, ios ? 'document' : undefined)
+        assert.equal(options.fileAccessMode, ios ? 'copy' : undefined)
+        return ios ? 'file:///sandbox/皮肤.ssf' : '/皮肤.ssf'
       },
-      loadNativePath: async (path) => loaded.push(path),
+      loadNativePath: async (path) => loaded.push(['native', path]),
+      openIOSCopy: async (path) => loaded.push(['ios-copy', path]),
     })
     assert.equal(await context.openNative(), true)
-    assert.deepEqual(loaded, [android ? 'content://provider/document/42' : '/皮肤.ssf'])
+    assert.deepEqual(loaded, [ios
+      ? ['ios-copy', 'file:///sandbox/皮肤.ssf']
+      : ['native', android ? 'content://provider/document/42' : '/皮肤.ssf']])
     context.prepareDocumentReplacement = async () => false
     assert.equal(await context.openNative(), false)
     assert.equal(loaded.length, 1)
   })
 }
 
+test('iOS imports a sandbox copy and asks for a Files destination on first save', async () => {
+  const bytes = new Uint8Array([1, 2, 3])
+  const calls = []
+  const context = run(declarations('openIOSCopy'), {
+    nativeFileName,
+    readFile: async path => { calls.push(['read', path]); return bytes },
+    remove: async path => calls.push(['remove', path]),
+    loadArchive: async (...args) => calls.push(['load', ...args]),
+    showStatus: message => calls.push(['status', message]),
+  })
+  await context.openIOSCopy('file:///sandbox/导入皮肤.bdi')
+  assert.deepEqual(calls[0], ['read', 'file:///sandbox/导入皮肤.bdi'])
+  assert.deepEqual(calls[1], ['load', bytes, '', true, '', '导入皮肤.bdi'])
+  assert.match(calls[2][1], /保存时请在“文件”App 中选择位置/)
+  calls.length = 0
+  await context.openIOSCopy('file:///provider/原始皮肤.bdi')
+  assert.equal(calls.some(([kind]) => kind === 'remove'), false, 'opening an external document must not delete the provider original')
+})
+
 test('cancelling the native picker keeps the current skin without asking about export', async () => {
   const context = run(declarations('openNative'), {
     isAndroidTauri: () => false,
+    isIOSTauri: () => false,
     open: async () => null,
     prepareDocumentReplacement: () => assert.fail('no replacement was chosen'),
     loadNativePath: () => assert.fail('cancel must not load a skin'),
@@ -80,6 +108,7 @@ test('saving a read-only Android skin asks for write access and writes back to t
   const context = run(declarations('saveNative'), {
     archive, currentPath: original, unsavedNew: false,
     isAndroidTauri: () => true,
+    isIOSTauri: () => false,
     exportForSave: async () => ({ bytes: new Uint8Array([1]), converted: false, archive, revision: 1 }),
     exportFormatFromPath: () => 'bdi',
     exportTargetLabel: () => 'BDI 皮肤',
@@ -103,6 +132,35 @@ test('saving a read-only Android skin asks for write access and writes back to t
   assert.equal(context.currentPath, authorized)
   assert.deepEqual(workspaceUpdates, [['reset', ''], ['recent', authorized], ['start', authorized]])
   assert.ok(marked)
+})
+
+test('every iOS save chooses Files without retaining a nonpersistent recent URL', async () => {
+  const saved = 'file:///private/provider/皮肤.bdi'
+  const starts = []
+  let choices = 0
+  const archive = { markSaved: () => {} }
+  const context = run(declarations('saveNative'), {
+    archive, currentPath: '', unsavedNew: true, sourceWorkspacePath: '', currentTemplateId: '',
+    isAndroidTauri: () => false,
+    isIOSTauri: () => true,
+    exportForSave: async () => ({ bytes: new Uint8Array([1]), converted: false, archive, revision: 1 }),
+    exportFormatFromPath: () => 'bdi',
+    exportTargetLabel: () => 'BDI 皮肤',
+    writeToChosenFile: async () => { choices++; return saved },
+    writeNativePath: () => assert.fail('iOS saves must always choose a current Files destination'),
+    documentName: {},
+    documentNameForPath: () => '皮肤.bdi',
+    activateSourceWorkspace: async () => {},
+    recordRecentFile: () => assert.fail('nonpersistent Files URLs must not become recent entries'),
+    startSourceWorkspace: (...args) => starts.push(args),
+    updateDirty: () => {},
+  })
+  assert.equal(await context.saveNative(false, 'bdi', '皮肤.bdi'), true)
+  assert.equal(context.currentPath, saved)
+  assert.equal(starts.length, 1)
+  assert.equal(starts[0][3], false)
+  assert.equal(await context.saveNative(false, 'bdi', '皮肤.bdi'), true)
+  assert.equal(choices, 2, 'the second save must reopen the Files destination picker')
 })
 
 test('Android content URIs open ZIP SSF, encrypted SSF and Baidu skins by their contents', async () => {

@@ -758,6 +758,61 @@ fn observe_window_insets(
 }
 
 #[tauri::command]
+async fn export_ios_file(app: tauri::AppHandle, name: String, data: String) -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    return tauri_plugin_native_share::export_ios_file(&app, name, data).await;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, name, data);
+        Err("Apple file export is only available on iOS".into())
+    }
+}
+
+#[tauri::command]
+async fn pick_ios_source_directory(app: tauri::AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    return tauri_plugin_native_share::pick_ios_source_directory(&app).await;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Err("Apple folder selection is only available on iOS".into())
+    }
+}
+
+#[tauri::command]
+async fn restore_ios_source_directory(app: tauri::AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    return tauri_plugin_native_share::restore_ios_source_directory(&app).await;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Ok(String::new())
+    }
+}
+
+#[tauri::command]
+async fn suspend_ios_source_directory(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    return tauri_plugin_native_share::suspend_ios_source_directory(&app).await;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn clear_ios_source_directory(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    return tauri_plugin_native_share::clear_ios_source_directory(&app).await;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
+#[tauri::command]
 fn pick_source_directory(app: tauri::AppHandle) -> Result<String, String> {
     #[cfg(target_os = "android")]
     return tauri_plugin_native_share::pick_source_directory(&app);
@@ -2452,6 +2507,11 @@ pub fn run() {
         read_source_changes,
         path_is_directory,
         observe_window_insets,
+        export_ios_file,
+        pick_ios_source_directory,
+        restore_ios_source_directory,
+        suspend_ios_source_directory,
+        clear_ios_source_directory,
         pick_source_directory,
         pick_skin_file,
         start_source_observer,
@@ -2500,6 +2560,11 @@ pub fn run() {
         read_source_changes,
         path_is_directory,
         observe_window_insets,
+        export_ios_file,
+        pick_ios_source_directory,
+        restore_ios_source_directory,
+        suspend_ios_source_directory,
+        clear_ios_source_directory,
         pick_source_directory,
         pick_skin_file,
         start_source_observer,
