@@ -19,11 +19,13 @@ try {
         const { mockIPC } = await import('/node_modules/@tauri-apps/api/mocks.js')
         window.fileCalls = []
         window.folderResult = '/provider/KeySkin'
+        window.deferFolder = true
         window.restoredFolder = '/provider/Restored'
         mockIPC((command, args) => {
           window.fileCalls.push({ command, args })
           if (command === 'pick_ios_source_directory') {
             if (window.folderError) throw new Error(window.folderError)
+            if (window.deferFolder) return new Promise(resolve => { window.completeFolder = () => resolve(window.folderResult) })
             return window.folderResult
           }
           if (command === 'restore_ios_source_directory') return window.restoredFolder
@@ -48,6 +50,11 @@ try {
       await toggle.check()
       let question = page.locator('dialog[open][aria-label="选择皮肤源码文件夹"]')
       await question.getByRole('button', { name: '选择文件夹', exact: true }).click()
+      await page.waitForFunction(() => window.completeFolder)
+      assert.equal(await folder.getAttribute('aria-busy'), 'true')
+      assert.equal(await toggle.isDisabled(), true)
+      assert.match(await page.locator('#source-directory-status').textContent(), /系统“文件”窗口/)
+      await page.evaluate(() => { window.deferFolder = false; window.completeFolder() })
       await page.waitForFunction(() => document.querySelector('#source-directory').value === 'KeySkin')
       assert.equal(await path.getAttribute('readonly'), '')
       assert.equal(await folder.isEnabled(), true)

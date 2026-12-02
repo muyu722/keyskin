@@ -504,7 +504,7 @@ fn prune_source_workspaces(root: &Path, current: &Path, limit: usize) -> Result<
 }
 
 #[tauri::command]
-fn prepare_source_directory(app: tauri::AppHandle, path: Option<String>) -> Result<String, String> {
+async fn prepare_source_directory(app: tauri::AppHandle, path: Option<String>) -> Result<String, String> {
     #[cfg(target_os = "android")]
     if let Some(uri) = path
         .as_deref()
@@ -512,7 +512,10 @@ fn prepare_source_directory(app: tauri::AppHandle, path: Option<String>) -> Resu
     {
         return Ok(uri.to_string());
     }
-    let directory = source_root(&app, path)?;
+    let worker_app = app.clone();
+    let directory = tauri::async_runtime::spawn_blocking(move || source_root(&worker_app, path))
+        .await
+        .map_err(|error| error.to_string())??;
     app.fs_scope()
         .allow_directory(&directory, true)
         .map_err(|error| error.to_string())?;

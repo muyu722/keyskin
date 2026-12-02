@@ -3,10 +3,14 @@ import Tauri
 import UIKit
 import UniformTypeIdentifiers
 
-/// Keeps a user-selected Files folder authorized for the lifetime of the process and across launches.
-final class SourceDirectoryAccess: NSObject, UIDocumentPickerDelegate {
+/// Keeps provider I/O off UIKit's thread and retains a folder's security scope until replaced or revoked.
+final class SourceDirectoryAccess: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     private let bookmarkKey = "keyskin.source-directory-bookmark"
+    private let fileQueue = DispatchQueue(label: "keyskin.source-directory", qos: .userInitiated)
     private var pending: Invoke?
+    private weak var picker: UIDocumentPickerViewController?
+    private var resolving = false
+    // Accessed only on fileQueue, including when restoring or clearing the bookmark.
     private var activeURL: URL?
 
     func choose(_ invoke: Invoke, presenter: UIViewController) {
@@ -14,65 +18,102 @@ final class SourceDirectoryAccess: NSObject, UIDocumentPickerDelegate {
             invoke.reject("请先关闭当前系统窗口再选择文件夹")
             return
         }
-        let picker: UIDocumentPickerViewController
+        let controller: UIDocumentPickerViewController
         if #available(iOS 14.0, *) {
-            picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+            controller = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         } else {
-            picker = UIDocumentPickerViewController(documentTypes: ["public.folder"], in: .open)
+            controller = UIDocumentPickerViewController(documentTypes: ["public.folder"], in: .open)
         }
         pending = invoke
-        picker.delegate = self
-        picker.allowsMultipleSelection = false
-        presenter.present(picker, animated: true)
+        resolving = false
+        picker = controller
+        controller.delegate = self
+        controller.allowsMultipleSelection = false
+        controller.presentationController?.delegate = self
+        presenter.present(controller, animated: true)
     }
 
     func restore(_ invoke: Invoke) {
-        do {
-            guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else {
-                invoke.resolve("")
-                return
+        fileQueue.async {
+            do {
+                guard let data = UserDefaults.standard.data(forKey: self.bookmarkKey) else {
+                    DispatchQueue.main.async { invoke.resolve("") }
+                    return
+                }
+                var stale = false
+                let url = try URL(
+                    resolvingBookmarkData: data,
+                    options: .withoutUI,
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &stale
+                )
+                let path = try self.activate(url, persist: stale)
+                DispatchQueue.main.async { invoke.resolve(path) }
+            } catch {
+                UserDefaults.standard.removeObject(forKey: self.bookmarkKey)
+                DispatchQueue.main.async {
+                    invoke.reject("无法恢复“文件”文件夹授权：\(error.localizedDescription)")
+                }
             }
-            var stale = false
-            let url = try URL(
-                resolvingBookmarkData: data,
-                options: .withoutUI,
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            )
-            let path = try activate(url, persist: stale)
-            invoke.resolve(path)
-        } catch {
-            UserDefaults.standard.removeObject(forKey: bookmarkKey)
-            invoke.reject("无法恢复“文件”文件夹授权：\(error.localizedDescription)")
         }
     }
 
     func suspend(_ invoke: Invoke) {
-        stopAccess()
-        invoke.resolve()
+        fileQueue.async {
+            self.stopAccess()
+            DispatchQueue.main.async { invoke.resolve() }
+        }
     }
 
     func clear(_ invoke: Invoke) {
-        stopAccess()
-        UserDefaults.standard.removeObject(forKey: bookmarkKey)
-        invoke.resolve()
+        fileQueue.async {
+            self.stopAccess()
+            UserDefaults.standard.removeObject(forKey: self.bookmarkKey)
+            DispatchQueue.main.async { invoke.resolve() }
+        }
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let invoke = takePending() else { return }
-        guard let url = urls.first else {
-            invoke.reject("cancelled")
-            return
-        }
-        do {
-            invoke.resolve(try activate(url, persist: true))
-        } catch {
-            invoke.reject("无法授权所选文件夹：\(error.localizedDescription)")
+        guard controller === picker, pending != nil, !resolving else { return }
+        guard let url = urls.first else { cancel(controller); return }
+        resolving = true
+        // Dismiss before provider/bookmark I/O: it can block on iCloud or another Files provider.
+        dismiss(controller) {
+            self.fileQueue.async {
+                let result: Result<String, Error>
+                do { result = .success(try self.activate(url, persist: true)) }
+                catch { result = .failure(error) }
+                DispatchQueue.main.async {
+                    guard let invoke = self.takePending() else { return }
+                    switch result {
+                    case .success(let path): invoke.resolve(path)
+                    case .failure(let error):
+                        invoke.reject("无法授权所选文件夹：\(error.localizedDescription)")
+                    }
+                }
+            }
         }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        cancel(controller)
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        guard presentationController.presentedViewController === picker, !resolving else { return }
         takePending()?.reject("cancelled")
+    }
+
+    private func cancel(_ controller: UIDocumentPickerViewController) {
+        guard controller === picker, !resolving else { return }
+        resolving = true
+        dismiss(controller) { self.takePending()?.reject("cancelled") }
+    }
+
+    private func dismiss(_ controller: UIViewController, completion: @escaping () -> Void) {
+        if controller.presentingViewController != nil {
+            controller.dismiss(animated: true, completion: completion)
+        } else { completion() }
     }
 
     private func activate(_ url: URL, persist: Bool = false) throws -> String {
@@ -86,6 +127,12 @@ final class SourceDirectoryAccess: NSObject, UIDocumentPickerDelegate {
             ])
         }
         do {
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey])
+            guard values.isDirectory == true else {
+                throw NSError(domain: "KeySkinFiles", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "请选择文件夹，而不是文件"
+                ])
+            }
             if persist { try saveBookmark(for: url) }
             let previous = activeURL
             activeURL = url
@@ -112,7 +159,11 @@ final class SourceDirectoryAccess: NSObject, UIDocumentPickerDelegate {
     }
 
     private func takePending() -> Invoke? {
-        defer { pending = nil }
+        defer {
+            pending = nil
+            picker = nil
+            resolving = false
+        }
         return pending
     }
 }

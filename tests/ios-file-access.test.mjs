@@ -33,9 +33,26 @@ test('iOS source extraction starts disabled until a Files folder is authorized',
   assert.equal(platformContext({ tauri: false, userAgent: 'Desktop' }).sourceDirectoryEnabledBySettings(), true)
 })
 
+function iosPickerControls() {
+  const attributes = new Map()
+  return {
+    sourceDirectoryEnabled: { disabled: false, checked: true },
+    resetSourceDirectory: { disabled: false },
+    chooseSourceDirectory: {
+      disabled: false,
+      getAttribute: key => attributes.get(key) ?? null,
+      setAttribute: (key, value) => attributes.set(key, value),
+      removeAttribute: key => attributes.delete(key),
+    },
+    sourceDirectoryStatus: { textContent: '“文件”App 中的文件夹' },
+    clientLog: { info() {} },
+  }
+}
+
 test('iOS source folder choice confirms intent, invokes UIKit and applies the authorized path', async () => {
   const calls = []
   const context = run(declarations('chooseIOSSourceDirectory'), {
+    ...iosPickerControls(),
     ask: async () => 'choose',
     flushSourceAutosave: async () => calls.push('flush'),
     invoke: async command => { calls.push(command); return '/private/provider/KeySkin' },
@@ -48,6 +65,7 @@ test('iOS source folder choice confirms intent, invokes UIKit and applies the au
 
 test('iOS source folder cancellation and picker errors remain recoverable', async () => {
   const cancelled = run(declarations('chooseIOSSourceDirectory'), {
+    ...iosPickerControls(),
     ask: async () => 'cancel',
     invoke: () => assert.fail('cancel must not open the picker'),
     applySourceDirectory: () => assert.fail('cancel must not change the directory'),
@@ -57,6 +75,7 @@ test('iOS source folder cancellation and picker errors remain recoverable', asyn
 
   const errors = []
   const failed = run(declarations('chooseIOSSourceDirectory'), {
+    ...iosPickerControls(),
     ask: async () => 'choose',
     flushSourceAutosave: async () => {},
     invoke: async () => { throw new Error('provider unavailable') },
@@ -65,6 +84,41 @@ test('iOS source folder cancellation and picker errors remain recoverable', asyn
   })
   assert.equal(await failed.chooseIOSSourceDirectory(), false)
   assert.deepEqual(errors, [['provider unavailable', '选择源码文件夹']])
+})
+
+test('iOS folder selection exposes pending and validation stages and rejects duplicate requests', async () => {
+  let selected
+  let validated
+  const controls = iosPickerControls()
+  const context = run(declarations('chooseIOSSourceDirectory'), {
+    ...controls,
+    ask: async () => 'choose',
+    flushSourceAutosave: async () => {},
+    invoke: () => new Promise(resolve => { selected = resolve }),
+    applySourceDirectory: () => new Promise(resolve => { validated = resolve }),
+    showError: () => assert.fail('selection should succeed'),
+  })
+  const operation = context.chooseIOSSourceDirectory()
+  await new Promise(setImmediate)
+  assert.equal(controls.chooseSourceDirectory.getAttribute('aria-busy'), 'true')
+  assert.equal(controls.sourceDirectoryStatus.textContent, '请在系统“文件”窗口中选择文件夹')
+  assert.equal(await context.chooseIOSSourceDirectory(), false)
+  selected('/provider/KeySkin')
+  await new Promise(setImmediate)
+  assert.equal(controls.sourceDirectoryStatus.textContent, '正在验证文件夹访问…')
+  validated(true)
+  assert.equal(await operation, true)
+  assert.equal(controls.chooseSourceDirectory.getAttribute('aria-busy'), null)
+  assert.equal(controls.chooseSourceDirectory.disabled, false)
+})
+
+test('folder provider I/O is queued off the UI thread after the picker dismisses', () => {
+  const swift = readFileSync(new URL('../src-tauri/native-share/ios/Sources/KeySkinDocumentAccess.swift', import.meta.url), 'utf8')
+  const rust = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8')
+  assert.match(swift, /dismiss\(controller\) \{\s*self\.fileQueue\.async/)
+  assert.match(swift, /DispatchQueue\.main\.async \{[\s\S]*self\.takePending\(\)/)
+  assert.match(swift, /presentationControllerDidDismiss/)
+  assert.match(rust, /async fn prepare_source_directory[\s\S]*spawn_blocking\(move \|\| source_root\(&worker_app, path\)\)/)
 })
 
 test('switching an iOS source folder detaches and recreates the current workspace', async () => {

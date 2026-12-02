@@ -18,6 +18,7 @@ import { watch } from "@tauri-apps/plugin-fs"
 import { sourceDirectory, sourceDirectoryStatus, settingsStorageSection, sourceDirectoryEnabled, chooseSourceDirectory, resetSourceDirectory, documentName } from "./dom"
 import { ask } from "./ask.ts"
 import { fileRetentionLimit } from "./recent-files"
+import { clientLog } from "../client-log.ts"
 
 function sourcePathForWorkspace(path: string): string {
   return appState.sourceWorkspacePrefix && path.startsWith(appState.sourceWorkspacePrefix)
@@ -389,6 +390,14 @@ export async function resetSourceDirectoryChoice(): Promise<void> {
 }
 
 export async function chooseIOSSourceDirectory(): Promise<boolean> {
+  if (chooseSourceDirectory.getAttribute("aria-busy") === "true") return false
+  const controls = [sourceDirectoryEnabled, chooseSourceDirectory, resetSourceDirectory]
+  const disabled = controls.map(control => control.disabled)
+  const previousStatus = sourceDirectoryStatus.textContent
+  let selected = false
+  let failed = false
+  chooseSourceDirectory.setAttribute("aria-busy", "true")
+  controls.forEach(control => { control.disabled = true })
   try {
     const choice = await ask({
       title: "选择皮肤源码文件夹",
@@ -396,13 +405,37 @@ export async function chooseIOSSourceDirectory(): Promise<boolean> {
       actions: [{ value: "cancel", label: "取消" }, { value: "choose", label: "选择文件夹", variant: "primary" }],
     })
     if (choice !== "choose") return false
+    sourceDirectoryStatus.textContent = "正在保存待写入的源码…"
     await flushSourceAutosave()
+    sourceDirectoryStatus.textContent = "请在系统“文件”窗口中选择文件夹"
+    clientLog.info("ios.source-folder.picker.open")
     const path = await invoke<string>("pick_ios_source_directory")
+    selected = true
+    clientLog.info("ios.source-folder.picker.selected")
+    sourceDirectoryStatus.textContent = "正在验证文件夹访问…"
     const applied = await applySourceDirectory(path)
-    if (!applied) await invoke("clear_ios_source_directory").catch(() => {})
+    clientLog.info("ios.source-folder.prepare.complete", { success: applied })
+    if (!applied) {
+      await activateSourceWorkspace("", "")
+      await invoke("clear_ios_source_directory").catch(() => {})
+      markIOSSourceDirectoryUnavailable("文件夹验证失败 · 请重新选择")
+    }
     return applied
   } catch (error) {
-    if (!String(error).toLowerCase().includes("cancel")) showError(error, "选择源码文件夹")
+    if (!String(error).toLowerCase().includes("cancel")) {
+      failed = true
+      sourceDirectoryStatus.textContent = `选择失败：${error instanceof Error ? error.message : String(error)}`
+      showError(error, "选择源码文件夹")
+    } else clientLog.info("ios.source-folder.picker.cancel")
     return false
+  } finally {
+    chooseSourceDirectory.removeAttribute("aria-busy")
+    if (!selected) controls.forEach((control, index) => { control.disabled = disabled[index] })
+    else {
+      sourceDirectoryEnabled.disabled = false
+      chooseSourceDirectory.disabled = !sourceDirectoryEnabled.checked
+      resetSourceDirectory.disabled = !sourceDirectoryEnabled.checked
+    }
+    if (!selected && !failed) sourceDirectoryStatus.textContent = previousStatus
   }
 }
