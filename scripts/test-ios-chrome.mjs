@@ -90,9 +90,12 @@ try {
       if (e.target.id === "menu-disabled") window.disabledClicked = true
       if (e.target.id === "mobile-files-close") document.querySelector("#mobile-project-dialog").close()
       if (e.target.id === "rail") e.target.setAttribute("aria-pressed", "true")
-      if (e.target.dataset.mobilePage === "edit") {
-        document.querySelector('[aria-current="page"]').removeAttribute("aria-current")
-        e.target.setAttribute("aria-current", "page")
+      if (e.target.matches('#mobile-navigation > button')) {
+        const settings = e.target.dataset.settingsEntry === 'settings'
+        document.querySelector('#settings-workspace').hidden = !settings
+        if (!settings) document.documentElement.dataset.mobilePage = e.target.dataset.mobilePage
+        document.querySelector('#mobile-navigation [aria-current="page"]')?.removeAttribute('aria-current')
+        e.target.setAttribute('aria-current', 'page')
       }
     })
   })
@@ -175,6 +178,23 @@ try {
   await page.waitForFunction(() => window.last.tabs.find(t => t.id === "edit")?.selected)
   assert.equal(await page.evaluate(() => window.last.tabs.find(t => t.id === "resources").enabled), false)
   assert.equal(await page.evaluate(() => window.last.tabs.some(t => t.id === "ai")), false)
+  await event({ kind: "tab", id: "resources" })
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.mobilePage), "edit", "disabled tabs cannot change the active route")
+  await page.locator('[data-mobile-page="resources"]').evaluate(button => { button.disabled = false })
+  await page.waitForFunction(() => window.last.tabs.find(tab => tab.id === "resources")?.enabled)
+  for (const id of ["home", "resources", "settings", "edit"]) {
+    await event({ kind: "tab", id })
+    await page.waitForFunction(id => window.last.tabs.filter(tab => tab.selected).length === 1
+      && window.last.tabs.find(tab => tab.id === id)?.selected, id)
+  }
+  await page.locator('[data-mobile-page="ai"]').evaluate(button => { button.hidden = false })
+  await page.waitForFunction(() => window.last.tabs.length === 5)
+  await event({ kind: "tab", id: "settings" })
+  await page.waitForFunction(() => window.last.tabs.find(tab => tab.id === "settings")?.selected)
+  await page.locator('[data-mobile-page="ai"]').evaluate(button => { button.hidden = true })
+  await page.waitForFunction(() => window.last.tabs.length === 4 && window.last.tabs.at(-1).selected)
+  await event({ kind: "tab", id: "edit" })
+  await page.waitForFunction(() => window.last.editor && window.last.tabs.find(tab => tab.id === "edit")?.selected)
   const menu = await page.evaluate(() => window.last.editor.rows)
   assert.deepEqual(menu.map(row => row.item.title), ["Tools", "Canvas", "Other", "Disabled"])
   assert.equal(menu[1].detail, "On")

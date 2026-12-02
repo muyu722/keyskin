@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { declarations, run } from './helpers/app-source.mjs'
+
+const nativeChrome = readFileSync(new URL('../src-tauri/native-share/ios/Sources/KeySkinChrome.swift', import.meta.url), 'utf8')
+
+test('native tabs configure selected icon and label colors for every system layout and scroll state', () => {
+  for (const layout of ['stackedLayoutAppearance', 'inlineLayoutAppearance', 'compactInlineLayoutAppearance']) {
+    assert.ok(nativeChrome.includes(`appearance.${layout}`))
+  }
+  assert.match(nativeChrome, /layout\.selected\.iconColor = \.systemBlue/)
+  assert.match(nativeChrome, /layout\.selected\.titleTextAttributes = \[\.foregroundColor: UIColor\.systemBlue\]/)
+  assert.match(nativeChrome, /layout\.normal\.iconColor = \.secondaryLabel/)
+  assert.match(nativeChrome, /layout\.disabled\.iconColor = \.tertiaryLabel/)
+  assert.match(nativeChrome, /bar\.standardAppearance = appearance/)
+  assert.match(nativeChrome, /bar\.scrollEdgeAppearance = appearance/)
+  assert.doesNotMatch(nativeChrome, /configureWith(?:Opaque|Transparent|Default)Background/)
+})
+
+test('native tabs use template selection images and restore active tint only outside modals', () => {
+  assert.match(nativeChrome, /withRenderingMode\(\.alwaysTemplate\)/)
+  assert.match(nativeChrome, /image: image, selectedImage: image/)
+  assert.match(nativeChrome, /tabBarItem\.tag = index/)
+  assert.match(nativeChrome, /selectedViewController = next\[index\]/)
+  assert.match(nativeChrome, /tintAdjustmentMode = snapshot\.otherModal \|\| snapshot\.project != nil \? \.automatic : \.normal/)
+})
 
 for (const native of [false, true]) {
   test(`project data host uses ${native ? 'nonmodal show for UIKit' : 'Web showModal for other platforms'}`, () => {

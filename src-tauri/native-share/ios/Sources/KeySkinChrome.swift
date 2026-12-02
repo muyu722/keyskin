@@ -133,6 +133,7 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIAd
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tabController.traitOverrides.horizontalSizeClass = .compact
         tabController.delegate = self
+        configureTabAppearance()
         for child in [tabController, navigation] as [UIViewController] {
             parent.addChild(child)
             child.view.frame = overlay.bounds
@@ -162,6 +163,24 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIAd
             }
         }
         parent.view.addSubview(overlay)
+    }
+
+    private func configureTabAppearance() {
+        let bar = tabController.tabBar
+        // Retain UIKit's glass/background. Configure the actual item states, not just inherited tint.
+        let appearance = (bar.standardAppearance.copy() as? UITabBarAppearance) ?? UITabBarAppearance()
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            layout.normal.iconColor = .secondaryLabel
+            layout.normal.titleTextAttributes = [.foregroundColor: UIColor.secondaryLabel]
+            layout.selected.iconColor = .systemBlue
+            layout.selected.titleTextAttributes = [.foregroundColor: UIColor.systemBlue]
+            layout.disabled.iconColor = .tertiaryLabel
+            layout.disabled.titleTextAttributes = [.foregroundColor: UIColor.tertiaryLabel]
+        }
+        bar.standardAppearance = appearance
+        bar.scrollEdgeAppearance = appearance
+        bar.tintColor = .systemBlue
+        bar.unselectedItemTintColor = .secondaryLabel
     }
 
     private func send(_ event: ChromeEvent) { try? events?.send(event) }
@@ -222,16 +241,18 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIAd
         guard snapshot.actions.allSatisfy({ action in
             !action.item.title.isEmpty || action.item.busy || action.item.icon.flatMap { icons[$0] } != nil
         }) else { dismiss(); return false }
-        let next = snapshot.tabs.map { item -> UIViewController in
+        let next = snapshot.tabs.enumerated().map { index, item -> UIViewController in
             let controller = controllers[item.id] ?? UIViewController()
             if controllers[item.id] == nil {
                 controller.view.backgroundColor = .clear
                 let symbol = ["home": "house", "edit": "slider.horizontal.3", "resources": "square.3.layers.3d",
                               "ai": "sparkles", "settings": "gearshape"][item.id]
-                controller.tabBarItem = UITabBarItem(title: item.title, image: symbol.flatMap { UIImage(systemName: $0) }, tag: 0)
+                let image = symbol.flatMap { UIImage(systemName: $0) }?.withRenderingMode(.alwaysTemplate)
+                controller.tabBarItem = UITabBarItem(title: item.title, image: image, selectedImage: image)
                 controller.tabBarItem.accessibilityIdentifier = "keyskin-tab-\(item.id)"
                 controllers[item.id] = controller
             }
+            controller.tabBarItem.tag = index
             controller.tabBarItem.isEnabled = item.selected || item.enabled
             return controller
         }
@@ -239,9 +260,11 @@ private final class ChromeController: NSObject, UITabBarControllerDelegate, UIAd
         if existing.count != next.count || !zip(existing, next).allSatisfy({ $0.0 === $0.1 }) {
             tabController.setViewControllers(next, animated: false)
         }
-        if let index = snapshot.tabs.firstIndex(where: { $0.selected }), tabController.selectedIndex != index {
-            tabController.selectedIndex = index
+        if let index = snapshot.tabs.firstIndex(where: { $0.selected }), tabController.selectedViewController !== next[index] {
+            tabController.selectedViewController = next[index]
         }
+        // Web modal transitions can dim the host tint. Once no modal owns focus, restore active tab tint.
+        tabController.tabBar.tintAdjustmentMode = snapshot.otherModal || snapshot.project != nil ? .automatic : .normal
         tabController.tabBar.isHidden = !snapshot.showTabs
         tabController.tabBar.accessibilityIdentifier = "keyskin-native-tab-bar"
         navigation.view.isHidden = snapshot.editor == nil || snapshot.otherModal
